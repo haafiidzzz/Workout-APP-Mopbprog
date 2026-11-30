@@ -145,8 +145,11 @@ It creates `profiles`, `workout_sessions`, `body_metrics`, and `weight_logs`,
 including RLS policies and the leaderboard functions. Profiles are visible to
 authenticated users for leaderboard display; sessions and body metrics are
 restricted to their owner.
-If the database was set up earlier, run the updated script again to add the
-extra workout types and session tracking columns.
+The profile setup includes unique usernames, fitness-goal preferences, and a
+private `avatars` Storage bucket. Signed-in users can view avatars, while each
+user can only upload or change files in their own folder. If the database was
+set up earlier, run the updated script again to add these profile fields and
+Storage policies.
 
 Firebase accounts do not transfer their passwords to Supabase. Users must
 register and confirm a Supabase account with the same email before their
@@ -208,18 +211,18 @@ dependencies:
   flutter:
     sdk: flutter
 
-  supabase_flutter: ^2.10.0
+  supabase_flutter: ^2.18.3
 
   # ML & Camera
-  camera: ^0.10.5+5
-  google_mlkit_pose_detection: ^0.12.0
-  permission_handler: ^12.0.1
+  camera: ^0.12.2
+  google_mlkit_pose_detection: ^1.0.3
+  permission_handler: ^13.0.2
 
   # Features
-  flutter_tts: ^4.0.2              # Text-to-speech
-  fl_chart: ^0.68.0                # Charts
+  flutter_tts: ^4.2.5              # Text-to-speech
+  fl_chart: ^1.3.1                 # Charts
   provider: ^6.1.1                 # State management
-  shared_preferences: ^2.2.2       # Local storage
+  shared_preferences: ^2.5.6       # Local storage
 ```
 
 ---

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../services/app_database.dart';
 import '../utils/app_colors.dart';
+import '../utils/workout_session_utils.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -175,12 +176,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }).toList();
   }
 
-  int _getSessionRepCount(Map<String, dynamic> data) {
-    final pushUps = data['pushUps'];
-    final pullUps = data['pullUps'];
-    return (pushUps is int ? pushUps : 0) + (pullUps is int ? pullUps : 0);
-  }
-
   Widget _buildEmptyState(BuildContext context) {
     return Center(
       child: Column(
@@ -242,7 +237,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget _buildStatisticsCards(List<Map<String, dynamic>> sessions) {
     final totalReps = sessions.fold<int>(
       0,
-      (sum, doc) => sum + _getSessionRepCount(doc),
+      (sum, doc) => sum + workoutSessionReps(doc),
     );
 
     final totalDuration = sessions.fold<int>(
@@ -309,7 +304,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: color.withOpacity(0.15),
+              color: color.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
             child: Icon(icon, color: color, size: 20),
@@ -348,6 +343,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     // Prepare chart data (last 7 days)
     final chartData = _prepareChartData(sessions);
+    final labelInterval = chartData.length > 10
+        ? (chartData.length / 6).ceil()
+        : 1;
 
     return Container(
       padding: const EdgeInsets.all(24),
@@ -364,7 +362,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: AppColors.green.withOpacity(0.15),
+                  color: AppColors.green.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(
@@ -416,16 +414,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   bottomTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
+                      interval: labelInterval.toDouble(),
                       getTitlesWidget: (value, meta) {
-                        if (value.toInt() >= 0 &&
-                            value.toInt() < chartData.length) {
+                        final index = value.toInt();
+                        if (index >= 0 &&
+                            index < chartData.length &&
+                            index % labelInterval == 0) {
                           return Padding(
                             padding: const EdgeInsets.only(top: 8.0),
                             child: Text(
-                              chartData[value.toInt()].label,
+                              chartData[index].label,
                               style: TextStyle(
                                 color: AppColors.secondaryText(context),
-                                fontSize: 11,
+                                fontSize: 10,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -478,7 +479,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         toY: entry.value.y,
                         gradient: LinearGradient(
                           colors: [
-                            AppColors.green.withOpacity(0.8),
+                            AppColors.green.withValues(alpha: 0.8),
                             AppColors.green,
                           ],
                           begin: Alignment.bottomCenter,
@@ -510,7 +511,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     for (int i = days - 1; i >= 0; i--) {
       final date = now.subtract(Duration(days: i));
-      final dayLabel = i == 0 ? 'Today' : _getDayLabel(date);
+      final dayLabel = _selectedPeriod == '30 Days'
+          ? date.day.toString()
+          : i == 0
+          ? 'Today'
+          : _getDayLabel(date);
 
       final dayTotal = sessions
           .where((doc) {
@@ -521,7 +526,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 timestamp.month == date.month &&
                 timestamp.day == date.day;
           })
-          .fold<int>(0, (sum, doc) => sum + _getSessionRepCount(doc));
+          .fold<int>(0, (sum, doc) => sum + workoutSessionReps(doc));
 
       chartData.add(ChartData(label: dayLabel, y: dayTotal.toDouble()));
     }
@@ -542,14 +547,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: [
-            AppColors.green.withOpacity(0.1),
-            const Color(0xFF8BC34A).withOpacity(0.1),
+            AppColors.green.withValues(alpha: 0.1),
+            const Color(0xFF8BC34A).withValues(alpha: 0.1),
           ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppColors.green.withOpacity(0.3), width: 1),
+        border: Border.all(
+          color: AppColors.green.withValues(alpha: 0.3),
+          width: 1,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -559,7 +567,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: AppColors.green.withOpacity(0.2),
+                  color: AppColors.green.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(
@@ -630,7 +638,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final recommendations = <String>[];
     final totalReps = sessions.fold<int>(
       0,
-      (sum, doc) => sum + _getSessionRepCount(doc),
+      (sum, doc) => sum + workoutSessionReps(doc),
     );
     final avgReps = (totalReps / sessions.length).round();
 
@@ -668,7 +676,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFF03A9F4).withOpacity(0.15),
+                color: const Color(0xFF03A9F4).withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
@@ -700,14 +708,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
         const SizedBox(height: 16),
         ...sessions.map((doc) {
           final data = doc;
-          final pushUps = data['pushUps'] as int? ?? 0;
-          final pullUps = data['pullUps'] as int? ?? 0;
-          final reps = _getSessionRepCount(data);
-          final exerciseLabel = [
-            if (pushUps > 0) '$pushUps Push-ups',
-            if (pullUps > 0) '$pullUps Pull-ups',
-            if (pushUps == 0 && pullUps == 0) '0 Reps',
-          ].join(' · ');
+          final activityAmount = workoutSessionActivityAmount(data);
+          final exerciseLabel = workoutSessionLabel(data);
           final duration = data['duration'] ?? '0m 0s';
           final timestamp =
               parseDatabaseDate(data['timestamp']) ?? DateTime.now();
@@ -729,7 +731,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   width: 60,
                   height: 60,
                   decoration: BoxDecoration(
-                    color: _getStatusColor(reps).withOpacity(0.15),
+                    color: _getStatusColor(
+                      activityAmount,
+                    ).withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Column(
@@ -738,7 +742,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       Text(
                         timestamp.day.toString(),
                         style: TextStyle(
-                          color: _getStatusColor(reps),
+                          color: _getStatusColor(activityAmount),
                           fontSize: 22,
                           fontWeight: FontWeight.w900,
                           height: 1,
@@ -748,7 +752,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       Text(
                         _getMonthName(timestamp.month),
                         style: TextStyle(
-                          color: _getStatusColor(reps),
+                          color: _getStatusColor(activityAmount),
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
@@ -797,13 +801,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: _getStatusColor(reps).withOpacity(0.15),
+                    color: _getStatusColor(
+                      activityAmount,
+                    ).withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    _getStatusText(reps),
+                    _getStatusText(activityAmount),
                     style: TextStyle(
-                      color: _getStatusColor(reps),
+                      color: _getStatusColor(activityAmount),
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                     ),

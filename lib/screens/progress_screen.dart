@@ -1,4 +1,3 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../services/app_database.dart';
@@ -13,32 +12,31 @@ class ProgressScreen extends StatefulWidget {
 
 class _ProgressScreenState extends State<ProgressScreen> {
   String? _userId;
-  Stream<Map<String, dynamic>?>? _metricsStream;
+  Stream<Map<String, dynamic>?>? _profileStream;
   Stream<List<Map<String, dynamic>>>? _sessionsStream;
-  Stream<List<Map<String, dynamic>>>? _weightLogsStream;
+  late DateTime _displayedMonth;
+  late DateTime _selectedDate;
 
   @override
   void initState() {
     super.initState();
+    final today = DateUtils.dateOnly(DateTime.now());
+    _displayedMonth = DateTime(today.year, today.month);
+    _selectedDate = today;
     _userId = AppDatabase.currentUser?.id;
     if (_userId case final userId?) {
-      _metricsStream = AppDatabase.watchBodyMetrics(userId);
-      _sessionsStream = AppDatabase.watchSessions(userId, limit: 100);
-      _weightLogsStream = AppDatabase.watchWeightLogs(userId);
+      _profileStream = AppDatabase.watchProfile(userId);
+      _sessionsStream = AppDatabase.watchSessions(userId);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final userId = _userId;
-    final metricsStream = _metricsStream;
+    final profileStream = _profileStream;
     final sessionsStream = _sessionsStream;
-    final weightLogsStream = _weightLogsStream;
 
-    if (userId == null ||
-        metricsStream == null ||
-        sessionsStream == null ||
-        weightLogsStream == null) {
+    if (userId == null || profileStream == null || sessionsStream == null) {
       return Scaffold(
         backgroundColor: AppColors.background(context),
         body: Center(
@@ -54,19 +52,18 @@ class _ProgressScreenState extends State<ProgressScreen> {
       backgroundColor: AppColors.background(context),
       body: SafeArea(
         child: StreamBuilder<Map<String, dynamic>?>(
-          stream: metricsStream,
-          builder: (context, metricsSnapshot) {
-            if (metricsSnapshot.hasError) {
+          stream: profileStream,
+          builder: (context, profileSnapshot) {
+            if (profileSnapshot.hasError) {
               return _buildError(
                 context,
-                'Could not load your body stats: ${metricsSnapshot.error}',
+                'Could not load your workout goal: ${profileSnapshot.error}',
               );
             }
-            if (metricsSnapshot.connectionState == ConnectionState.waiting) {
+            if (profileSnapshot.connectionState == ConnectionState.waiting) {
               return _buildLoading(context);
             }
 
-            final metrics = metricsSnapshot.data ?? {};
             return StreamBuilder<List<Map<String, dynamic>>>(
               stream: sessionsStream,
               builder: (context, sessionsSnapshot) {
@@ -81,6 +78,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                   return _buildLoading(context);
                 }
 
+                final profile = profileSnapshot.data ?? const {};
                 final sessions = sessionsSnapshot.data ?? [];
                 return ListView(
                   padding: const EdgeInsets.fromLTRB(24, 24, 24, 120),
@@ -95,16 +93,16 @@ class _ProgressScreenState extends State<ProgressScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Track your workouts and body-weight goal.',
+                      'Track your workout consistency and activity.',
                       style: TextStyle(
                         color: AppColors.secondaryText(context),
                         fontSize: 15,
                       ),
                     ),
                     const SizedBox(height: 24),
-                    _buildBodyGoalCard(context, metrics, weightLogsStream),
+                    _buildWorkoutGoalCard(context, profile, sessions),
                     const SizedBox(height: 20),
-                    _buildWorkoutProgress(context, sessions),
+                    _buildWorkoutCalendar(context, sessions),
                     const SizedBox(height: 20),
                     _buildRecentWorkouts(context, sessions),
                   ],
@@ -117,17 +115,16 @@ class _ProgressScreenState extends State<ProgressScreen> {
     );
   }
 
-  Widget _buildBodyGoalCard(
+  Widget _buildWorkoutGoalCard(
     BuildContext context,
-    Map<String, dynamic> userData,
-    Stream<List<Map<String, dynamic>>> weightLogsStream,
+    Map<String, dynamic> profile,
+    List<Map<String, dynamic>> sessions,
   ) {
-    final currentWeight = _number(userData['currentWeightKg']);
-    final heightCm = _number(userData['heightCm']);
-    final targetWeight = _number(userData['targetWeightKg']);
-    final startWeight = _number(userData['weightGoalStartKg']);
-    final hasMetrics =
-        currentWeight != null && heightCm != null && targetWeight != null;
+    final savedTarget = _integer(profile['weeklyWorkoutGoal']);
+    final target = savedTarget >= 1 && savedTarget <= 7 ? savedTarget : 3;
+    final activeDays = _trainingDaysThisWeek(sessions);
+    final progress = (activeDays / target).clamp(0.0, 1.0).toDouble();
+    final complete = activeDays >= target;
 
     return _ProgressCard(
       child: Column(
@@ -135,11 +132,11 @@ class _ProgressScreenState extends State<ProgressScreen> {
         children: [
           Row(
             children: [
-              _iconBadge(Icons.monitor_weight_outlined, AppColors.blue),
+              _iconBadge(Icons.track_changes_rounded, AppColors.green),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Weight goal',
+                  'Workout frequency goal',
                   style: TextStyle(
                     color: AppColors.primaryText(context),
                     fontSize: 19,
@@ -148,304 +145,231 @@ class _ProgressScreenState extends State<ProgressScreen> {
                 ),
               ),
               IconButton(
-                tooltip: hasMetrics ? 'Update body stats' : 'Set body stats',
-                onPressed: () => _showBodyMetricsDialog(userData),
-                icon: Icon(
-                  hasMetrics ? Icons.edit_outlined : Icons.add_circle_outline,
-                  color: AppColors.green,
-                ),
+                tooltip: 'Change weekly workout goal',
+                onPressed: () => _showWorkoutGoalDialog(target),
+                icon: const Icon(Icons.edit_outlined, color: AppColors.green),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          if (!hasMetrics)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Add your weight, height, and target weight to start tracking.',
+          const SizedBox(height: 8),
+          Text(
+            'How many days do you want to work out each week?',
+            style: TextStyle(
+              color: AppColors.secondaryText(context),
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '$activeDays',
+                style: TextStyle(
+                  color: AppColors.primaryText(context),
+                  fontSize: 32,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 5),
+                child: Text(
+                  '/ $target days this week',
                   style: TextStyle(
                     color: AppColors.secondaryText(context),
-                    height: 1.4,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 12),
-                _primaryButton(
-                  'Set up weight goal',
-                  () => _showBodyMetricsDialog(userData),
-                ),
-              ],
-            )
-          else ...[
-            _buildWeightSummary(
-              context,
-              currentWeight,
-              heightCm,
-              targetWeight,
-              startWeight ?? currentWeight,
+              ),
+              const Spacer(),
+              if (complete)
+                const Icon(Icons.check_circle_rounded, color: AppColors.green),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 10,
+              backgroundColor: AppColors.inputBackground(context),
+              color: AppColors.green,
             ),
-            const SizedBox(height: 16),
-            StreamBuilder<List<Map<String, dynamic>>>(
-              stream: weightLogsStream,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Text(
-                    'Could not load weight history: ${snapshot.error}',
-                    style: const TextStyle(color: AppColors.red),
-                  );
-                }
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const LinearProgressIndicator(color: AppColors.green);
-                }
-                final logs = snapshot.data ?? [];
-                return _buildWeightHistory(context, logs);
-              },
+          ),
+          const SizedBox(height: 8),
+          Text(
+            complete
+                ? 'Weekly workout goal reached!'
+                : 'Training days are counted once per day, from Monday.',
+            style: TextStyle(
+              color: AppColors.secondaryText(context),
+              fontSize: 12,
             ),
-          ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildWeightSummary(
-    BuildContext context,
-    double currentWeight,
-    double heightCm,
-    double targetWeight,
-    double startWeight,
-  ) {
-    final totalToLose = startWeight - targetWeight;
-    final lost = startWeight - currentWeight;
-    final progress = totalToLose > 0
-        ? (lost / totalToLose).clamp(0.0, 1.0).toDouble()
-        : 0.0;
-    final bmi = currentWeight / ((heightCm / 100) * (heightCm / 100));
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: _metricValue(
-                context,
-                'Current',
-                '${currentWeight.toStringAsFixed(1)} kg',
-              ),
-            ),
-            Expanded(
-              child: _metricValue(
-                context,
-                'Target',
-                '${targetWeight.toStringAsFixed(1)} kg',
-              ),
-            ),
-            Expanded(
-              child: _metricValue(
-                context,
-                'Height',
-                '${heightCm.toStringAsFixed(0)} cm',
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 12,
-            backgroundColor: AppColors.cardBorder(context),
-            color: AppColors.green,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          totalToLose > 0
-              ? '${(progress * 100).round()}% toward goal · ${(currentWeight - targetWeight).clamp(0, double.infinity).toStringAsFixed(1)} kg to go'
-              : 'Your target should be lower than your starting weight to track weight loss.',
-          style: TextStyle(
-            color: AppColors.secondaryText(context),
-            fontSize: 13,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: AppColors.inputBackground(context),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.insights_rounded, color: AppColors.blue),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Estimated BMI: ${bmi.toStringAsFixed(1)} · informational only',
-                  style: TextStyle(
-                    color: AppColors.primaryText(context),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => _showBodyMetricsDialog({
-              'currentWeightKg': currentWeight,
-              'heightCm': heightCm,
-              'targetWeightKg': targetWeight,
-              'weightGoalStartKg': startWeight,
-            }),
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Log current weight'),
-          ),
-        ),
-      ],
-    );
+  int _trainingDaysThisWeek(List<Map<String, dynamic>> sessions) {
+    final now = DateTime.now();
+    final today = DateUtils.dateOnly(now);
+    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    final trainingDays = <DateTime>{};
+    for (final session in sessions) {
+      final timestamp = parseDatabaseDate(session['timestamp'])?.toLocal();
+      if (timestamp == null) continue;
+      final date = DateUtils.dateOnly(timestamp);
+      if (!date.isBefore(weekStart) && !date.isAfter(today)) {
+        trainingDays.add(date);
+      }
+    }
+    return trainingDays.length;
   }
 
-  Widget _buildWeightHistory(
-    BuildContext context,
-    List<Map<String, dynamic>> logs,
-  ) {
-    if (logs.isEmpty) {
-      return Text(
-        'Weight measurements will appear here.',
-        style: TextStyle(color: AppColors.secondaryText(context)),
-      );
-    }
+  Future<void> _showWorkoutGoalDialog(int currentTarget) async {
+    final controller = TextEditingController(text: '$currentTarget');
+    final formKey = GlobalKey<FormState>();
+    final pageContext = context;
 
-    final points = logs.reversed
-        .map((log) => _number(log['weightKg']))
-        .whereType<double>()
-        .toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Weight history',
-          style: TextStyle(
-            color: AppColors.primaryText(context),
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        if (points.length > 1) ...[
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 130,
-            child: LineChart(
-              LineChartData(
-                minY: points.reduce((a, b) => a < b ? a : b) - 1,
-                maxY: points.reduce((a, b) => a > b ? a : b) + 1,
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  getDrawingHorizontalLine: (_) => FlLine(
-                    color: AppColors.cardBorder(context),
-                    strokeWidth: 1,
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        var saving = false;
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            backgroundColor: AppColors.cardBackground(dialogContext),
+            title: Text(
+              'Workout frequency goal',
+              style: TextStyle(
+                color: AppColors.primaryText(dialogContext),
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            content: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'How many times do you want to work out each week?',
+                    style: TextStyle(
+                      color: AppColors.secondaryText(dialogContext),
+                    ),
                   ),
-                ),
-                titlesData: const FlTitlesData(
-                  topTitles: AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                  rightTitles: AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(showTitles: true, reservedSize: 36),
-                  ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                lineBarsData: [
-                  LineChartBarData(
-                    isCurved: true,
-                    color: AppColors.green,
-                    barWidth: 3,
-                    dotData: const FlDotData(show: true),
-                    spots: [
-                      for (var i = 0; i < points.length; i++)
-                        FlSpot(i.toDouble(), points[i]),
-                    ],
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: controller,
+                    keyboardType: TextInputType.number,
+                    style: TextStyle(
+                      color: AppColors.primaryText(dialogContext),
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'Days per week (1-7)',
+                      filled: true,
+                      fillColor: AppColors.inputBackground(dialogContext),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    validator: (value) {
+                      final count = int.tryParse(value?.trim() ?? '');
+                      if (count == null || count < 1 || count > 7) {
+                        return 'Enter a number from 1 to 7';
+                      }
+                      return null;
+                    },
                   ),
                 ],
               ),
             ),
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (!(formKey.currentState?.validate() ?? false)) {
+                          return;
+                        }
+                        final user = AppDatabase.currentUser;
+                        if (user == null) {
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            const SnackBar(
+                              content: Text('Sign in to update your goal.'),
+                            ),
+                          );
+                          return;
+                        }
+
+                        setDialogState(() => saving = true);
+                        try {
+                          await AppDatabase.updateProfile(user.id, {
+                            'weekly_workout_goal': int.parse(
+                              controller.text.trim(),
+                            ),
+                          });
+                          if (!dialogContext.mounted) return;
+                          Navigator.pop(dialogContext);
+                          ScaffoldMessenger.of(pageContext).showSnackBar(
+                            const SnackBar(
+                              content: Text('Workout goal updated.'),
+                            ),
+                          );
+                        } catch (error) {
+                          if (!dialogContext.mounted) return;
+                          setDialogState(() => saving = false);
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(
+                              content: Text('Could not update goal: $error'),
+                            ),
+                          );
+                        }
+                      },
+                child: Text(saving ? 'Saving...' : 'Save'),
+              ),
+            ],
           ),
-        ],
-        const SizedBox(height: 8),
-        ...logs.take(3).map((log) {
-          final data = log;
-          final weight = _number(data['weightKg']);
-          final timestamp = parseDatabaseDate(data['timestamp']);
-          if (weight == null) return const SizedBox.shrink();
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                const Icon(Icons.circle, size: 8, color: AppColors.green),
-                const SizedBox(width: 8),
-                Text(
-                  '${weight.toStringAsFixed(1)} kg',
-                  style: TextStyle(
-                    color: AppColors.primaryText(context),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  timestamp == null ? 'Just now' : _formatDate(timestamp),
-                  style: TextStyle(
-                    color: AppColors.secondaryText(context),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }),
-      ],
+        );
+      },
     );
+    controller.dispose();
   }
 
-  Widget _buildWorkoutProgress(
+  Widget _buildWorkoutCalendar(
     BuildContext context,
     List<Map<String, dynamic>> sessions,
   ) {
-    final now = DateTime.now();
-    final dayStart = DateTime(now.year, now.month, now.day);
-    final weekStart = dayStart.subtract(const Duration(days: 6));
-    var todayReps = 0;
-    var todaySessions = 0;
-    var weekReps = 0;
-    var weekSessions = 0;
-
+    final monthStart = DateTime(_displayedMonth.year, _displayedMonth.month);
+    final daysInMonth = DateUtils.getDaysInMonth(
+      _displayedMonth.year,
+      _displayedMonth.month,
+    );
+    final sessionsByDay = <int, List<Map<String, dynamic>>>{};
     for (final session in sessions) {
-      final data = session;
-      final timestamp = parseDatabaseDate(data['timestamp']);
-      if (timestamp == null) continue;
-
-      final reps = _sessionReps(data);
-      if (!timestamp.isBefore(dayStart)) {
-        todayReps += reps;
-        todaySessions++;
+      final timestamp = parseDatabaseDate(session['timestamp'])?.toLocal();
+      if (timestamp == null ||
+          timestamp.year != monthStart.year ||
+          timestamp.month != monthStart.month) {
+        continue;
       }
-      if (!timestamp.isBefore(weekStart)) {
-        weekReps += reps;
-        weekSessions++;
-      }
+      sessionsByDay.putIfAbsent(timestamp.day, () => []).add(session);
     }
+
+    final monthSessions = sessionsByDay.values.fold<int>(
+      0,
+      (total, daySessions) => total + daySessions.length,
+    );
+    final selectedSessions =
+        _selectedDate.year == monthStart.year &&
+            _selectedDate.month == monthStart.month
+        ? sessionsByDay[_selectedDate.day] ?? const <Map<String, dynamic>>[]
+        : const <Map<String, dynamic>>[];
 
     return _ProgressCard(
       child: Column(
@@ -453,45 +377,291 @@ class _ProgressScreenState extends State<ProgressScreen> {
         children: [
           Row(
             children: [
-              _iconBadge(Icons.fitness_center_rounded, AppColors.green),
+              _iconBadge(Icons.calendar_month_rounded, AppColors.blue),
               const SizedBox(width: 12),
-              Text(
-                'Workout activity',
-                style: TextStyle(
+              Expanded(
+                child: Text(
+                  'Workout calendar',
+                  style: TextStyle(
+                    color: AppColors.primaryText(context),
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Previous month',
+                onPressed: () => setState(() {
+                  _displayedMonth = DateTime(
+                    _displayedMonth.year,
+                    _displayedMonth.month - 1,
+                  );
+                  _selectedDate = DateTime(
+                    _displayedMonth.year,
+                    _displayedMonth.month,
+                    1,
+                  );
+                }),
+                icon: Icon(
+                  Icons.chevron_left_rounded,
                   color: AppColors.primaryText(context),
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next month',
+                onPressed: _isCurrentMonth(_displayedMonth)
+                    ? null
+                    : () {
+                        final nextMonth = DateTime(
+                          _displayedMonth.year,
+                          _displayedMonth.month + 1,
+                        );
+                        setState(() {
+                          _displayedMonth = nextMonth;
+                          _selectedDate = DateTime(
+                            nextMonth.year,
+                            nextMonth.month,
+                            1,
+                          );
+                        });
+                      },
+                icon: Icon(
+                  Icons.chevron_right_rounded,
+                  color: _isCurrentMonth(_displayedMonth)
+                      ? AppColors.cardBorder(context)
+                      : AppColors.primaryText(context),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 18),
+          Center(
+            child: Text(
+              _monthLabel(_displayedMonth),
+              style: TextStyle(
+                color: AppColors.primaryText(context),
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
           Row(
             children: [
-              Expanded(
-                child: _activityStat(
-                  context,
-                  'Today',
-                  '$todayReps reps',
-                  '$todaySessions sessions',
-                  Icons.today_rounded,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _activityStat(
-                  context,
-                  'Last 7 days',
-                  '$weekReps reps',
-                  '$weekSessions sessions',
-                  Icons.date_range_rounded,
-                ),
-              ),
+              _monthStat(context, '${sessionsByDay.length}', 'Active days'),
+              const SizedBox(width: 10),
+              _monthStat(context, '$monthSessions', 'Sessions'),
             ],
           ),
+          const SizedBox(height: 16),
+          Row(
+            children: const ['M', 'T', 'W', 'T', 'F', 'S', 'S']
+                .map(
+                  (label) => Expanded(
+                    child: Center(
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          color: AppColors.secondaryText(context),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 8),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: monthStart.weekday - 1 + daysInMonth,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 4,
+              childAspectRatio: 0.9,
+            ),
+            itemBuilder: (context, index) {
+              final day = index - (monthStart.weekday - 2);
+              if (day < 1 || day > daysInMonth) {
+                return const SizedBox.shrink();
+              }
+              final date = DateTime(monthStart.year, monthStart.month, day);
+              final hasWorkout = sessionsByDay[day]?.isNotEmpty ?? false;
+              final isSelected = DateUtils.isSameDay(date, _selectedDate);
+              final isToday = DateUtils.isSameDay(date, DateTime.now());
+              return InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _selectedDate = date),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? AppColors.green
+                        : hasWorkout
+                        ? AppColors.green.withValues(alpha: 0.12)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(14),
+                    border: isToday && !isSelected
+                        ? Border.all(color: AppColors.green, width: 1.5)
+                        : null,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '$day',
+                        style: TextStyle(
+                          color: isSelected
+                              ? Colors.white
+                              : AppColors.primaryText(context),
+                          fontSize: 13,
+                          fontWeight: hasWorkout || isSelected || isToday
+                              ? FontWeight.w900
+                              : FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Container(
+                        width: 5,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: hasWorkout
+                              ? (isSelected ? Colors.white : AppColors.green)
+                              : Colors.transparent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 18),
+          Text(
+            _dateLabel(_selectedDate),
+            style: TextStyle(
+              color: AppColors.primaryText(context),
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (selectedSessions.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'No workout recorded for this date.',
+                style: TextStyle(color: AppColors.secondaryText(context)),
+              ),
+            )
+          else
+            ...selectedSessions.map((session) {
+              final summary = session['exerciseType'] == 'plank'
+                  ? '${_integer(session['holdSeconds'])} sec hold'
+                  : '${_sessionReps(session)} reps';
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: _iconBadge(
+                  session['exerciseType'] == 'plank'
+                      ? Icons.timer_outlined
+                      : Icons.fitness_center_rounded,
+                  AppColors.blue,
+                ),
+                title: Text(
+                  _exerciseName(session['exerciseType']),
+                  style: TextStyle(
+                    color: AppColors.primaryText(context),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                trailing: Text(
+                  summary,
+                  style: const TextStyle(
+                    color: AppColors.green,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              );
+            }),
         ],
       ),
     );
+  }
+
+  Widget _monthStat(BuildContext context, String value, String label) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.inputBackground(context),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              value,
+              style: TextStyle(
+                color: AppColors.primaryText(context),
+                fontSize: 18,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            Text(
+              label,
+              style: TextStyle(
+                color: AppColors.secondaryText(context),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  bool _isCurrentMonth(DateTime month) {
+    final now = DateTime.now();
+    return month.year == now.year && month.month == now.month;
+  }
+
+  String _monthLabel(DateTime month) =>
+      '${_monthName(month.month)} ${month.year}';
+
+  String _monthName(int month) {
+    const names = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    return names[month - 1];
+  }
+
+  String _dateLabel(DateTime date) {
+    const weekdays = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
+    return '${weekdays[date.weekday - 1]}, ${date.day} '
+        '${_monthName(date.month)} ${date.year}';
   }
 
   Widget _buildRecentWorkouts(
@@ -518,30 +688,21 @@ class _ProgressScreenState extends State<ProgressScreen> {
             )
           else
             ...sessions.take(5).map((session) {
-              final data = session;
-              final pushUps = _integer(data['pushUps']);
-              final pullUps = _integer(data['pullUps']);
-              final exercise = switch (data['exerciseType']) {
-                'pushUp' => 'Push-up',
-                'pullUp' => 'Pull-up',
-                'sitUp' => 'Sit Up',
-                'squat' => 'Squat',
-                'plank' => 'Plank',
-                _ => 'Workout',
-              };
-              final reps = _sessionReps(data);
-              final holdSeconds = _integer(data['holdSeconds']);
-              final timestamp = parseDatabaseDate(data['timestamp']);
+              final timestamp = parseDatabaseDate(session['timestamp']);
+              final holdSeconds = _integer(session['holdSeconds']);
+              final summary = session['exerciseType'] == 'plank'
+                  ? '$holdSeconds sec hold'
+                  : '${_sessionReps(session)} reps';
               return ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: _iconBadge(
-                  data['exerciseType'] == 'plank'
+                  session['exerciseType'] == 'plank'
                       ? Icons.timer_outlined
                       : Icons.fitness_center_rounded,
                   AppColors.blue,
                 ),
                 title: Text(
-                  exercise,
+                  _exerciseName(session['exerciseType']),
                   style: TextStyle(
                     color: AppColors.primaryText(context),
                     fontWeight: FontWeight.w700,
@@ -554,11 +715,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                   style: TextStyle(color: AppColors.secondaryText(context)),
                 ),
                 trailing: Text(
-                  data['exerciseType'] == 'plank'
-                      ? '$holdSeconds sec hold'
-                      : (data['exerciseType'] == null && pullUps > 0
-                            ? '$pushUps push-ups · $pullUps pull-ups'
-                            : '$reps reps'),
+                  summary,
                   style: const TextStyle(
                     color: AppColors.green,
                     fontWeight: FontWeight.w800,
@@ -571,263 +728,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
     );
   }
 
-  Future<void> _showBodyMetricsDialog(Map<String, dynamic> userData) async {
-    final weightController = TextEditingController(
-      text: _number(userData['currentWeightKg'])?.toStringAsFixed(1) ?? '',
-    );
-    final heightController = TextEditingController(
-      text: _number(userData['heightCm'])?.toStringAsFixed(0) ?? '',
-    );
-    final targetController = TextEditingController(
-      text: _number(userData['targetWeightKg'])?.toStringAsFixed(1) ?? '',
-    );
-    final formKey = GlobalKey<FormState>();
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) {
-        var saving = false;
-        return StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            backgroundColor: AppColors.cardBackground(context),
-            title: Text(
-              'Body & weight goal',
-              style: TextStyle(
-                color: AppColors.primaryText(context),
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            content: Form(
-              key: formKey,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _numberField(
-                      context,
-                      controller: weightController,
-                      label: 'Current weight (kg)',
-                      min: 30,
-                      max: 300,
-                    ),
-                    const SizedBox(height: 12),
-                    _numberField(
-                      context,
-                      controller: heightController,
-                      label: 'Height (cm)',
-                      min: 100,
-                      max: 250,
-                    ),
-                    const SizedBox(height: 12),
-                    _numberField(
-                      context,
-                      controller: targetController,
-                      label: 'Target weight (kg)',
-                      min: 30,
-                      max: 300,
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'Weight values are saved to your private account and used only to show your progress.',
-                      style: TextStyle(
-                        color: AppColors.secondaryText(context),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(dialogContext),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: saving
-                    ? null
-                    : () async {
-                        if (!(formKey.currentState?.validate() ?? false)) {
-                          return;
-                        }
-                        final weight = double.parse(
-                          weightController.text.trim(),
-                        );
-                        final height = double.parse(
-                          heightController.text.trim(),
-                        );
-                        final target = double.parse(
-                          targetController.text.trim(),
-                        );
-                        if (target >= weight) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Target weight must be lower than current weight.',
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-
-                        setDialogState(() => saving = true);
-                        try {
-                          await _saveBodyMetrics(
-                            userData,
-                            weight: weight,
-                            height: height,
-                            target: target,
-                          );
-                          if (dialogContext.mounted) {
-                            Navigator.pop(dialogContext);
-                          }
-                        } catch (error) {
-                          setDialogState(() => saving = false);
-                          if (dialogContext.mounted) {
-                            ScaffoldMessenger.of(dialogContext).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'Could not save body stats: $error',
-                                ),
-                              ),
-                            );
-                          }
-                        }
-                      },
-                child: Text(saving ? 'Saving...' : 'Save'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-
-    weightController.dispose();
-    heightController.dispose();
-    targetController.dispose();
-  }
-
-  Future<void> _saveBodyMetrics(
-    Map<String, dynamic> oldData, {
-    required double weight,
-    required double height,
-    required double target,
-  }) async {
-    final oldTarget = _number(oldData['targetWeightKg']);
-    final oldStart = _number(oldData['weightGoalStartKg']);
-    final goalStart = oldStart == null || oldTarget != target
-        ? weight
-        : oldStart;
-    await AppDatabase.saveBodyMetrics(
-      weight: weight,
-      height: height,
-      target: target,
-      goalStart: goalStart,
-    );
-  }
-
-  Widget _numberField(
-    BuildContext context, {
-    required TextEditingController controller,
-    required String label,
-    required double min,
-    required double max,
-  }) {
-    return TextFormField(
-      controller: controller,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      style: TextStyle(color: AppColors.primaryText(context)),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(color: AppColors.secondaryText(context)),
-        filled: true,
-        fillColor: AppColors.inputBackground(context),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide.none,
-        ),
-      ),
-      validator: (value) {
-        final number = double.tryParse(value?.trim() ?? '');
-        if (number == null || !number.isFinite) return 'Enter a valid number';
-        if (number < min || number > max) {
-          return 'Use a value between $min and $max';
-        }
-        return null;
-      },
-    );
-  }
-
-  Widget _activityStat(
-    BuildContext context,
-    String title,
-    String reps,
-    String sessions,
-    IconData icon,
-  ) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.inputBackground(context),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: AppColors.green),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            style: TextStyle(
-              color: AppColors.secondaryText(context),
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            reps,
-            style: TextStyle(
-              color: AppColors.primaryText(context),
-              fontSize: 18,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          Text(
-            sessions,
-            style: TextStyle(
-              color: AppColors.secondaryText(context),
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricValue(BuildContext context, String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            color: AppColors.secondaryText(context),
-            fontSize: 12,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          value,
-          style: TextStyle(
-            color: AppColors.primaryText(context),
-            fontWeight: FontWeight.w800,
-            fontSize: 15,
-          ),
-        ),
-      ],
-    );
-  }
+  String _exerciseName(Object? exerciseType) => switch (exerciseType) {
+    'pushUp' => 'Push-up',
+    'pullUp' => 'Pull-up',
+    'sitUp' => 'Sit-up',
+    'squat' => 'Squat',
+    'plank' => 'Plank',
+    _ => 'Workout',
+  };
 
   Widget _iconBadge(IconData icon, Color color) {
     return Container(
@@ -837,20 +745,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
         borderRadius: BorderRadius.circular(14),
       ),
       child: Icon(icon, color: color, size: 20),
-    );
-  }
-
-  Widget _primaryButton(String label, VoidCallback onPressed) {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.green,
-          foregroundColor: Colors.white,
-        ),
-        child: Text(label),
-      ),
     );
   }
 
@@ -881,8 +775,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
   }
 
   int _integer(Object? value) => value is num ? value.toInt() : 0;
-
-  double? _number(Object? value) => value is num ? value.toDouble() : null;
 
   String _formatDate(DateTime date) {
     final local = date.toLocal();

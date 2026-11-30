@@ -149,7 +149,11 @@ class _WorkoutTrackerScreenState extends State<WorkoutTrackerScreen> {
             !widget.isPlank &&
             previousStatus == PushUpStatus.down &&
             status == PushUpStatus.up &&
-            _poseDetector.canCount()) {
+            _poseDetector.canCount(
+              minimumInterval: widget.exerciseType == 'squat'
+                  ? const Duration(milliseconds: 350)
+                  : null,
+            )) {
           _reps++;
         }
       }
@@ -382,16 +386,17 @@ class _WorkoutTrackerScreenState extends State<WorkoutTrackerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
+      extendBodyBehindAppBar: _isCameraReady,
       appBar: AppBar(
         title: Text(widget.title),
-        backgroundColor: Colors.black,
+        backgroundColor: _isCameraReady ? Colors.transparent : Colors.black,
         foregroundColor: Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
       ),
-      body: SafeArea(
-        child: _isCameraReady && _cameraController != null
-            ? _buildCameraView()
-            : _buildCameraSetup(),
-      ),
+      body: _isCameraReady && _cameraController != null
+          ? _buildCameraView()
+          : SafeArea(child: _buildCameraSetup()),
     );
   }
 
@@ -488,97 +493,111 @@ class _WorkoutTrackerScreenState extends State<WorkoutTrackerScreen> {
             ),
           ),
         Positioned(
-          top: 12,
+          top: 0,
           left: 16,
           right: 16,
-          child: Row(
-            children: [
-              _cameraStat(label, '$count'),
-              const SizedBox(width: 10),
-              _cameraStat('TIME', _formatDuration(_elapsedSeconds)),
-            ],
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.only(top: kToolbarHeight + 8),
+              child: Row(
+                children: [
+                  _cameraStat(label, '$count'),
+                  const SizedBox(width: 10),
+                  _cameraStat('TIME', _formatDuration(_elapsedSeconds)),
+                ],
+              ),
+            ),
           ),
         ),
         Positioned(
           left: 16,
           right: 16,
-          bottom: 20,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.75),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Text(
-                  _feedback,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: _isGoodForm ? Colors.greenAccent : Colors.white,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (_countdownSeconds != null)
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: _cancelCountdown,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: Colors.white70),
+          bottom: 0,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.75),
+                      borderRadius: BorderRadius.circular(16),
                     ),
-                    child: const Text('Cancel countdown'),
+                    child: Text(
+                      _feedback,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: _isGoodForm ? Colors.greenAccent : Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                )
-              else if (!_isStarted)
-                _supportsCalibration
-                    ? _buildCalibrationControls()
-                    : SizedBox(
-                        width: double.infinity,
-                        height: 52,
-                        child: ElevatedButton(
-                          onPressed: _isCapturingCalibration
-                              ? null
-                              : () => _startWorkout(useCalibration: false),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.green,
-                            foregroundColor: Colors.white,
-                          ),
-                          child: const Text('Start (10s countdown)'),
-                        ),
-                      )
-              else
-                Row(
-                  children: [
-                    Expanded(
+                  const SizedBox(height: 12),
+                  if (_countdownSeconds != null)
+                    SizedBox(
+                      width: double.infinity,
                       child: OutlinedButton(
-                        onPressed: _isSaving ? null : _togglePause,
+                        onPressed: _cancelCountdown,
                         style: OutlinedButton.styleFrom(
                           foregroundColor: Colors.white,
                           side: const BorderSide(color: Colors.white70),
                         ),
-                        child: Text(_isPaused ? 'Resume' : 'Pause'),
+                        child: const Text('Cancel countdown'),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: _isSaving ? null : _finishWorkout,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.green,
-                          foregroundColor: Colors.white,
+                    )
+                  else if (!_isStarted)
+                    _supportsCalibration
+                        ? _buildCalibrationControls()
+                        : SizedBox(
+                            width: double.infinity,
+                            height: 52,
+                            child: ElevatedButton(
+                              onPressed: _isCapturingCalibration
+                                  ? null
+                                  : () => _startWorkout(useCalibration: false),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.green,
+                                foregroundColor: Colors.white,
+                              ),
+                              child: const Text('Start (10s countdown)'),
+                            ),
+                          )
+                  else
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _isSaving ? null : _togglePause,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Colors.white70),
+                            ),
+                            child: Text(_isPaused ? 'Resume' : 'Pause'),
+                          ),
                         ),
-                        child: Text(_isSaving ? 'Saving...' : 'Finish Workout'),
-                      ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _isSaving ? null : _finishWorkout,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.green,
+                              foregroundColor: Colors.white,
+                            ),
+                            child: Text(
+                              _isSaving ? 'Saving...' : 'Finish Workout',
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
         if (_countdownSeconds != null)

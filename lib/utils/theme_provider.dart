@@ -35,7 +35,6 @@ class ThemeProvider extends ChangeNotifier {
         primary: Colors.white,
         secondary: Color(0xFF8BC34A),
         surface: Color(0xFF1A1A1A),
-        background: Colors.black,
       ),
     );
   }
@@ -52,7 +51,6 @@ class ThemeProvider extends ChangeNotifier {
         primary: Colors.black,
         secondary: Color(0xFF8BC34A),
         surface: Colors.white,
-        background: Color(0xFFF5F5F5),
       ),
     );
   }

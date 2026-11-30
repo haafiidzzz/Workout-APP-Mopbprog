@@ -25,6 +25,8 @@ void main() {
       find.textContaining('cannot verify chin-over-bar height'),
       findsOneWidget,
     );
+    expect(find.textContaining('portrait mode'), findsOneWidget);
+    expect(find.textContaining('Stand sideways to the camera'), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
     await tester.pumpAndSettle();

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AppDatabase {
@@ -25,7 +27,45 @@ class AppDatabase {
     await _client.from('profiles').insert({
       'id': user.id,
       'name': user.userMetadata?['name'] ?? 'User',
+      'username': defaultUsername(user.id),
     });
+  }
+
+  static String defaultUsername(String userId) {
+    final id = userId.replaceAll('-', '').toLowerCase();
+    return 'user_${id.substring(0, 12)}';
+  }
+
+  static Future<String> uploadProfileAvatar({
+    required String userId,
+    required Uint8List bytes,
+    required String extension,
+    required String contentType,
+  }) async {
+    final safeExtension = extension.toLowerCase();
+    if (!const {'jpg', 'jpeg', 'png', 'webp'}.contains(safeExtension)) {
+      throw ArgumentError.value(
+        extension,
+        'extension',
+        'Unsupported image type',
+      );
+    }
+
+    final path =
+        '$userId/${DateTime.now().microsecondsSinceEpoch}.$safeExtension';
+    await _client.storage
+        .from('avatars')
+        .uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(contentType: contentType, upsert: true),
+        );
+    await updateProfile(userId, {'avatar_path': path});
+    return path;
+  }
+
+  static Future<String> createAvatarSignedUrl(String path) {
+    return _client.storage.from('avatars').createSignedUrl(path, 3600);
   }
 
   static Stream<List<Map<String, dynamic>>> watchSessions(
@@ -122,18 +162,23 @@ class AppDatabase {
   }
 
   static Future<List<Map<String, dynamic>>> getLeaderboard(
-    DateTime? startTime,
-  ) async {
+    DateTime? startTime, {
+    String exerciseType = 'pushUp',
+  }) async {
     final rows = await _client.rpc(
-      'get_pushup_leaderboard',
-      params: {'start_time': startTime?.toUtc().toIso8601String()},
+      'get_exercise_leaderboard',
+      params: {
+        'selected_start_time': startTime?.toUtc().toIso8601String(),
+        'selected_exercise_type': exerciseType,
+      },
     );
     return (rows as List)
         .map(
           (row) => {
             'userId': row['user_id'] as String,
-            'name': row['name'] as String? ?? 'Unknown',
-            'pushUps': (row['push_ups'] as num?)?.toInt() ?? 0,
+            'name': '@${row['name'] as String? ?? 'unknown'}',
+            'value': (row['value'] as num?)?.toInt() ?? 0,
+            'exerciseType': exerciseType,
           },
         )
         .toList();
@@ -142,11 +187,15 @@ class AppDatabase {
   static Map<String, dynamic> _profileFromRow(Map<String, dynamic> row) => {
     'id': row['id'],
     'name': row['name'],
+    'username': row['username'],
+    'avatarPath': row['avatar_path'],
+    'fitnessGoal': row['fitness_goal'],
     'totalPushUps': row['total_push_ups'],
     'totalPullUps': row['total_pull_ups'],
     'achievements': row['achievements'],
     'dailyGoal': row['daily_goal'],
     'weeklyGoal': row['weekly_goal'],
+    'weeklyWorkoutGoal': row['weekly_workout_goal'],
     'createdAt': row['created_at'],
   };
 

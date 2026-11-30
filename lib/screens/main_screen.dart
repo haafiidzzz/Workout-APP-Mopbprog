@@ -67,7 +67,7 @@ class _MainScreenState extends State<MainScreen> {
                 context: context,
                 icon: Icons.fitness_center_outlined,
                 activeIcon: Icons.fitness_center_rounded,
-                label: 'Push Up',
+                label: 'Workout',
                 index: 1,
               ),
               _buildNavItem(

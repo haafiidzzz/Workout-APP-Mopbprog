@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/app_database.dart';
+import '../utils/fitness_goal_utils.dart';
+import '../utils/workout_session_utils.dart';
 import 'pushup_screen.dart';
 import 'history_screen.dart';
 import 'challenge_screen.dart';
@@ -222,7 +224,10 @@ class _HomeScreenState extends State<HomeScreen>
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       gradient: LinearGradient(
-                        colors: [avatarColor.withOpacity(0.8), avatarColor],
+                        colors: [
+                          avatarColor.withValues(alpha: 0.8),
+                          avatarColor,
+                        ],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
@@ -259,24 +264,18 @@ class _HomeScreenState extends State<HomeScreen>
                     ? const Stream.empty()
                     : AppDatabase.watchSessions(user.id),
                 builder: (context, snapshot) {
-                  int todayPushUps = 0;
+                  int todayActivityCount = 0;
                   if (snapshot.hasData) {
                     final today = DateTime.now();
-                    todayPushUps = snapshot.data!
-                        .where((data) {
-                          final timestamp = parseDatabaseDate(
-                            data['timestamp'],
-                          );
-                          return timestamp != null &&
-                              timestamp.year == today.year &&
-                              timestamp.month == today.month &&
-                              timestamp.day == today.day;
-                        })
-                        .fold<int>(
-                          0,
-                          (sum, data) =>
-                              sum + ((data['pushUps'] as num?)?.toInt() ?? 0),
-                        );
+                    todayActivityCount = snapshot.data!.where((data) {
+                      final timestamp = parseDatabaseDate(
+                        data['timestamp'],
+                      )?.toLocal();
+                      return timestamp != null &&
+                          timestamp.year == today.year &&
+                          timestamp.month == today.month &&
+                          timestamp.day == today.day;
+                    }).length;
                   }
 
                   return Row(
@@ -302,7 +301,7 @@ class _HomeScreenState extends State<HomeScreen>
                         child: _buildCompactSummaryCard(
                           context,
                           icon: Icons.today_rounded,
-                          value: todayPushUps.toString(),
+                          value: todayActivityCount.toString(),
                           label: 'Today',
                           gradient: [
                             const Color(0xFF03A9F4),
@@ -311,14 +310,16 @@ class _HomeScreenState extends State<HomeScreen>
                         ),
                       ),
                       const SizedBox(width: 12),
-                      // Card 3: Daily Goal
+                      // Card 3: Daily goal
                       Expanded(
                         child: _buildCompactSummaryCard(
                           context,
                           icon: Icons.track_changes_rounded,
                           value: _isLoading
                               ? '...'
-                              : '${_userData?['dailyGoal'] ?? 50}',
+                              : fitnessGoalLabel(
+                                  _userData?['fitnessGoal'],
+                                ).toUpperCase(),
                           label: 'Goal',
                           gradient: [
                             const Color(0xFFFF9800),
@@ -354,7 +355,7 @@ class _HomeScreenState extends State<HomeScreen>
                     borderRadius: BorderRadius.circular(24),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFFFFD700).withOpacity(0.3),
+                        color: const Color(0xFFFFD700).withValues(alpha: 0.3),
                         blurRadius: 20,
                         offset: const Offset(0, 8),
                       ),
@@ -365,7 +366,7 @@ class _HomeScreenState extends State<HomeScreen>
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.2),
+                          color: Colors.white.withValues(alpha: 0.2),
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: const Icon(
@@ -391,7 +392,7 @@ class _HomeScreenState extends State<HomeScreen>
                             Text(
                               'Compete & climb the leaderboard!',
                               style: TextStyle(
-                                color: Colors.white.withOpacity(0.9),
+                                color: Colors.white.withValues(alpha: 0.9),
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -401,7 +402,7 @@ class _HomeScreenState extends State<HomeScreen>
                       ),
                       Icon(
                         Icons.arrow_forward_ios_rounded,
-                        color: Colors.white.withOpacity(0.8),
+                        color: Colors.white.withValues(alpha: 0.8),
                         size: 20,
                       ),
                     ],
@@ -424,11 +425,13 @@ class _HomeScreenState extends State<HomeScreen>
                         boxShadow: [
                           BoxShadow(
                             color: AppColors.isDark(context)
-                                ? Colors.white.withOpacity(
-                                    0.1 + (_pulseController!.value * 0.1),
+                                ? Colors.white.withValues(
+                                    alpha:
+                                        0.1 + (_pulseController!.value * 0.1),
                                   )
-                                : Colors.black.withOpacity(
-                                    0.1 + (_pulseController!.value * 0.1),
+                                : Colors.black.withValues(
+                                    alpha:
+                                        0.1 + (_pulseController!.value * 0.1),
                                   ),
                             blurRadius: 20 + (_pulseController!.value * 10),
                             spreadRadius: 2,
@@ -582,7 +585,7 @@ class _HomeScreenState extends State<HomeScreen>
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            'Start your first push-up session!',
+                            'Start your first workout!',
                             style: TextStyle(
                               color: AppColors.secondaryText(context),
                               fontSize: 14,
@@ -602,10 +605,12 @@ class _HomeScreenState extends State<HomeScreen>
                       final timestamp =
                           parseDatabaseDate(session['timestamp']) ??
                           DateTime.now();
-                      final pushUps = session['pushUps'] ?? 0;
+                      final activityAmount = workoutSessionActivityAmount(
+                        session,
+                      );
                       final duration = session['duration'] ?? '0m 0s';
-                      final statusColor = _getStatusColor(pushUps);
-                      final status = _getStatusText(pushUps);
+                      final statusColor = _getStatusColor(activityAmount);
+                      final status = _getStatusText(activityAmount);
 
                       return Column(
                         children: [
@@ -614,7 +619,7 @@ class _HomeScreenState extends State<HomeScreen>
                             date: timestamp.day.toString(),
                             month: _getMonthName(timestamp.month),
                             status: status,
-                            value: '$pushUps Push Ups',
+                            value: workoutSessionLabel(session),
                             duration: duration,
                             statusColor: statusColor,
                           ),
@@ -796,9 +801,12 @@ class _HomeScreenState extends State<HomeScreen>
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
-              color: statusColor.withOpacity(0.15),
+              color: statusColor.withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: statusColor.withOpacity(0.3), width: 1),
+              border: Border.all(
+                color: statusColor.withValues(alpha: 0.3),
+                width: 1,
+              ),
             ),
             child: Text(
               duration,

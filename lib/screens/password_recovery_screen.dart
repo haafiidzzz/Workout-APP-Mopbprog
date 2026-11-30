@@ -30,6 +30,7 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
     try {
       final auth = Supabase.instance.client.auth;
       await auth.updateUser(UserAttributes(password: _passwordController.text));
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Password updated. Sign in again.')),
       );

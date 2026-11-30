@@ -5,7 +5,7 @@ import 'package:camera/camera.dart';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import 'package:flutter_tts/flutter_tts.dart';
+import 'package:stts/stts.dart';
 import '../services/app_database.dart';
 import '../services/pose_detector_service.dart';
 import '../utils/pose_painter.dart';
@@ -44,7 +44,9 @@ extension on WorkoutType {
 }
 
 class PushupScreen extends StatefulWidget {
-  const PushupScreen({super.key});
+  const PushupScreen({super.key, this.initialWorkout});
+
+  final WorkoutType? initialWorkout;
 
   @override
   State<PushupScreen> createState() => _PushupScreenState();
@@ -52,6 +54,12 @@ class PushupScreen extends StatefulWidget {
 
 class _PushupScreenState extends State<PushupScreen> {
   WorkoutType? _selectedWorkout;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedWorkout = widget.initialWorkout;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -211,11 +219,11 @@ class PushupInstructionScreen extends StatelessWidget {
       WorkoutType.pullUp => const [
         (
           'Position your phone',
-          'Place it in landscape mode where your upper body is visible.',
+          'Keep the phone upright in portrait mode, 2-3 meters away.',
         ),
         (
-          'Show your arms',
-          'Keep shoulders, elbows, and wrists clearly visible.',
+          'Stand sideways to the camera',
+          'Keep your shoulders, elbows, wrists, and the bar area visible.',
         ),
         (
           'Use good lighting',
@@ -332,10 +340,10 @@ class PushupInstructionScreen extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.all(30),
                     decoration: BoxDecoration(
-                      color: AppColors.green.withOpacity(0.1),
+                      color: AppColors.green.withValues(alpha: 0.1),
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: AppColors.green.withOpacity(0.3),
+                        color: AppColors.green.withValues(alpha: 0.3),
                         width: 2,
                       ),
                     ),
@@ -521,7 +529,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
   late final PoseDetectorService _poseDetectorService = PoseDetectorService(
     isPullUp: _isPullUp,
   );
-  final FlutterTts _flutterTts = FlutterTts();
+  final Tts _flutterTts = Tts();
 
   // ✅ FPS Throttling - Batasi ke 10 FPS untuk MLKit
   int _lastProcessTime = 0;
@@ -557,26 +565,27 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
   void initState() {
     super.initState();
     _feedbackMessage = _initialFeedback;
-    // Set orientation to landscape when camera screen opens
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    SystemChrome.setPreferredOrientations(
+      _isPullUp
+          ? [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown]
+          : [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
+    );
     _initializeTts();
     _initializeCamera();
   }
 
   Future<void> _initializeTts() async {
     await _flutterTts.setLanguage("en-US");
-    await _flutterTts.setSpeechRate(
-      0.5,
-    ); // Kecepatan bicara (0.5 = lebih lambat)
+    await _flutterTts.setRate(0.5); // Kecepatan bicara (0.5 = lebih lambat)
     await _flutterTts.setVolume(1.0); // Volume maksimal
     await _flutterTts.setPitch(1.0); // Pitch normal
   }
 
   Future<void> _speak(String text) async {
-    await _flutterTts.speak(text);
+    await _flutterTts.start(
+      text,
+      options: const TtsOptions(mode: TtsQueueMode.flush),
+    );
   }
 
   void _startSessionTimer() {
@@ -692,7 +701,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
     if (!_isWorkoutStarted) return;
     try {
       _sessionTimer?.cancel();
-      _flutterTts.stop();
+      await _flutterTts.stop();
 
       final user = AppDatabase.currentUser;
       if (user == null) return;
@@ -711,7 +720,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
       if (!mounted) return;
       _showCongratulationsModal(duration);
     } catch (e) {
-      print('Error finishing session: $e');
+      debugPrint('Error finishing session: $e');
     }
   }
 
@@ -740,7 +749,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                 width: 60,
                 height: 60,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFD700).withOpacity(0.2),
+                  color: const Color(0xFFFFD700).withValues(alpha: 0.2),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
@@ -777,10 +786,10 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: AppColors.green.withOpacity(0.1),
+                  color: AppColors.green.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: AppColors.green.withOpacity(0.3),
+                    color: AppColors.green.withValues(alpha: 0.3),
                     width: 1,
                   ),
                 ),
@@ -888,12 +897,9 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
         return;
       }
 
-      final preferredLens = _isPullUp
-          ? CameraLensDirection.back
-          : CameraLensDirection.front;
       final camera = _cameras!.firstWhere(
-        (camera) => camera.lensDirection == preferredLens,
-        orElse: () => _cameras!.first,
+        (camera) => camera.lensDirection == CameraLensDirection.front,
+        orElse: () => throw StateError('No front camera was found.'),
       );
 
       final controller = CameraController(
@@ -935,6 +941,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
 
       if (pose == null) {
         if (_currentPose != null) {
+          PosePainter.clearSmoothingBuffer(); // Clear smoothing when pose lost
           setState(() {
             _currentPose = null;
             _previousStatus = PushUpStatus.notDetected;
@@ -1007,7 +1014,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
       if (user == null) return;
       await AppDatabase.incrementExerciseTotal(pullUp: _isPullUp);
     } catch (e) {
-      print('Error saving workout rep: $e');
+      debugPrint('Error saving workout rep: $e');
     }
   }
 
@@ -1023,7 +1030,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
     _calibrationTimer?.cancel();
     _cameraController?.dispose();
     _poseDetectorService.dispose();
-    _flutterTts.stop();
+    unawaited(_flutterTts.dispose());
     super.dispose();
   }
 
@@ -1039,7 +1046,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
             child: Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.9),
+                color: Colors.black.withValues(alpha: 0.9),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: AppColors.green, width: 1.5),
               ),
@@ -1139,34 +1146,41 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final controller = _cameraController;
+    final previewSize = controller?.value.previewSize;
+    final isPortrait = _isPullUp;
+    final previewAspectRatio = controller == null
+        ? 1.0
+        : isPortrait
+        ? 1 / controller.value.aspectRatio
+        : controller.value.aspectRatio;
+
     return Scaffold(
       backgroundColor: Colors.black,
-      body: _isCameraInitialized && _cameraController != null
+      body: _isCameraInitialized && controller != null
           ? Stack(
               children: [
-                // FULLSCREEN Camera Preview - Normal (no mirror)
                 Center(
                   child: AspectRatio(
-                    aspectRatio: _cameraController!.value.aspectRatio,
-                    child: CameraPreview(_cameraController!),
+                    aspectRatio: previewAspectRatio,
+                    child: CameraPreview(controller),
                   ),
                 ),
 
-                // Pose Overlay - Match camera preview size
-                if (_currentPose != null)
+                if (_currentPose != null && previewSize != null)
                   Center(
                     child: AspectRatio(
-                      aspectRatio: _cameraController!.value.aspectRatio,
+                      aspectRatio: previewAspectRatio,
                       child: CustomPaint(
                         painter: PosePainter(
                           pose: _currentPose,
                           imageSize: Size(
-                            _cameraController!.value.previewSize!.width,
-                            _cameraController!.value.previewSize!.height,
+                            isPortrait ? previewSize.height : previewSize.width,
+                            isPortrait ? previewSize.width : previewSize.height,
                           ),
                           isGoodForm: _isGoodForm,
                           isFrontCamera:
-                              _cameraController!.description.lensDirection ==
+                              controller.description.lensDirection ==
                               CameraLensDirection.front,
                         ),
                       ),
@@ -1189,7 +1203,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            Colors.black.withOpacity(0.7),
+                            Colors.black.withValues(alpha: 0.7),
                             Colors.transparent,
                           ],
                         ),
@@ -1203,7 +1217,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                             icon: Container(
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.2),
+                                color: Colors.white.withValues(alpha: 0.2),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: const Icon(
@@ -1226,7 +1240,9 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                                   fontWeight: FontWeight.w900,
                                   shadows: [
                                     Shadow(
-                                      color: Colors.black.withOpacity(0.5),
+                                      color: Colors.black.withValues(
+                                        alpha: 0.5,
+                                      ),
                                       blurRadius: 10,
                                     ),
                                   ],
@@ -1239,7 +1255,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                                   vertical: 4,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: Colors.blue.withOpacity(0.8),
+                                  color: Colors.blue.withValues(alpha: 0.8),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Row(
@@ -1277,8 +1293,8 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                                 ),
                                 decoration: BoxDecoration(
                                   color: _isGoodForm
-                                      ? Colors.green.withOpacity(0.9)
-                                      : Colors.red.withOpacity(0.9),
+                                      ? Colors.green.withValues(alpha: 0.9)
+                                      : Colors.red.withValues(alpha: 0.9),
                                   borderRadius: BorderRadius.circular(20),
                                   boxShadow: [
                                     BoxShadow(
@@ -1286,7 +1302,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                                           (_isGoodForm
                                                   ? Colors.green
                                                   : Colors.red)
-                                              .withOpacity(0.5),
+                                              .withValues(alpha: 0.5),
                                       blurRadius: 10,
                                       spreadRadius: 2,
                                     ),
@@ -1338,7 +1354,9 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                                   ),
                                 ),
                                 style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.red.withOpacity(0.9),
+                                  backgroundColor: Colors.red.withValues(
+                                    alpha: 0.9,
+                                  ),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 16,
                                     vertical: 12,
@@ -1411,7 +1429,7 @@ class _PushupCameraScreenState extends State<PushupCameraScreen> {
                             vertical: 10,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.7),
+                            color: Colors.black.withValues(alpha: 0.7),
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(
                               color: _isGoodForm ? Colors.green : Colors.red,

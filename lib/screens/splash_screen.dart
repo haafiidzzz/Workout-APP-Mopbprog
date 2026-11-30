@@ -106,7 +106,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           shape: BoxShape.circle,
                           gradient: RadialGradient(
                             colors: [
-                              Colors.white.withOpacity(0.05),
+                              Colors.white.withValues(alpha: 0.05),
                               Colors.transparent,
                             ],
                             stops: const [0.0, 1.0],
@@ -128,7 +128,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           shape: BoxShape.circle,
                           gradient: RadialGradient(
                             colors: [
-                              Colors.white.withOpacity(0.03),
+                              Colors.white.withValues(alpha: 0.03),
                               Colors.transparent,
                             ],
                             stops: const [0.0, 1.0],
@@ -163,7 +163,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             border: Border.all(
-                              color: Colors.white.withOpacity(borderOpacity),
+                              color: Colors.white.withValues(alpha: borderOpacity),
                               width: 2,
                             ),
                           ),
@@ -188,7 +188,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.white.withOpacity(0.12),
+                              color: Colors.white.withValues(alpha: 0.12),
                               blurRadius: 40,
                               spreadRadius: 6,
                             ),
@@ -268,7 +268,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
                             height: 8,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: Colors.white.withOpacity(opacity),
+                              color: Colors.white.withValues(alpha: opacity),
                             ),
                           );
                         },
