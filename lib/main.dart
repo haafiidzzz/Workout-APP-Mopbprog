@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'auth_gate.dart';
+import 'utils/motion.dart';
 import 'utils/theme_provider.dart';
 import 'supabase_config.dart';
 
@@ -38,7 +39,9 @@ class MyApp extends StatelessWidget {
           themeMode: themeProvider.isDarkMode
               ? ThemeMode.dark
               : ThemeMode.light,
-          home: home ?? const AuthGate(),
+          themeAnimationDuration: AppMotion.slow,
+          themeAnimationCurve: AppMotion.standard,
+          home: const AuthGate(),
         );
       },
     );

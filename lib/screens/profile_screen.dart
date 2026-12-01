@@ -5,13 +5,18 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 import '../services/app_database.dart';
-import '../services/workout_reminder_service.dart';
+import '../services/notification_inbox.dart';
 import '../utils/theme_provider.dart';
 import '../utils/app_colors.dart';
-import '../utils/fitness_goal_utils.dart';
+import '../utils/motion.dart';
+import '../utils/skeleton.dart';
+import 'workout_plan_screen.dart';
+import 'notifications_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.inbox});
+
+  final NotificationInbox? inbox;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -73,86 +78,14 @@ class _ProfileScreenState extends State<ProfileScreen>
     return avatarColors[index];
   }
 
-  Widget _buildAvatarInitials(String initials) {
-    return Text(
-      initials,
-      style: const TextStyle(
-        fontSize: 40,
-        fontWeight: FontWeight.w900,
-        color: Colors.white,
-        letterSpacing: -1,
-      ),
-    );
-  }
+  Future<void> _loadUserData({bool showLoading = false}) async {
+    if (showLoading) setState(() => _isLoading = true);
 
-  Future<void> _pickAvatar() async {
-    final user = AppDatabase.currentUser;
-    if (user == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sign in to change your profile photo.')),
-      );
-      return;
-    }
-
-    try {
-      final image = await _imagePicker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 85,
-        maxWidth: 1024,
-      );
-      if (image == null || !mounted) return;
-
-      final extension = image.name.split('.').last.toLowerCase();
-      const contentTypes = {
-        'jpg': 'image/jpeg',
-        'jpeg': 'image/jpeg',
-        'png': 'image/png',
-        'webp': 'image/webp',
-      };
-      final contentType = contentTypes[extension];
-      if (contentType == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Choose a JPG, PNG, or WebP image.')),
-        );
-        return;
-      }
-
-      setState(() => _isAvatarUploading = true);
-      final path = await AppDatabase.uploadProfileAvatar(
-        userId: user.id,
-        bytes: await image.readAsBytes(),
-        extension: extension,
-        contentType: contentType,
-      );
-      final avatarUrl = await AppDatabase.createAvatarSignedUrl(path);
-      if (!mounted) return;
-      setState(() {
-        _avatarUrl = avatarUrl;
-        _userData = {...?_userData, 'avatarPath': path};
-        _isAvatarUploading = false;
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Profile photo updated.')));
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _isAvatarUploading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not update profile photo: $error')),
-      );
-    }
-  }
-
-  Future<void> _loadUserData() async {
     try {
       final user = AppDatabase.currentUser;
       if (user != null) {
         final data = await AppDatabase.loadProfile(user.id);
         if (data != null) {
-          final avatarPath = data['avatarPath'] as String?;
-          final avatarUrl = avatarPath == null
-              ? null
-              : await AppDatabase.createAvatarSignedUrl(avatarPath);
           if (!mounted) return;
           setState(() {
             _userData = data;
@@ -177,6 +110,8 @@ class _ProfileScreenState extends State<ProfileScreen>
         }
       } else if (mounted) {
         setState(() => _isLoading = false);
+      } else if (mounted) {
+        setState(() => _isLoading = false);
       }
     } catch (e) {
       if (!mounted) return;
@@ -191,19 +126,71 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   @override
   Widget build(BuildContext context) {
-    final user = AppDatabase.currentUser;
+    return Scaffold(
+      backgroundColor: AppColors.background(context),
+      body: AnimatedSwitcher(
+        duration: _duration(context, AppMotion.medium),
+        switchInCurve: AppMotion.enter,
+        switchOutCurve: AppMotion.exit,
+        transitionBuilder: AppMotion.fadeThrough,
+        layoutBuilder: AppMotion.topLayout,
+        child: _isLoading
+            ? _buildProfileSkeleton()
+            : KeyedSubtree(
+                key: const ValueKey('profile-content'),
+                child: _buildProfileContent(context),
+              ),
+      ),
+    );
+  }
 
-    if (_isLoading) {
-      return Scaffold(
-        backgroundColor: AppColors.background(context),
-        body: Center(
-          child: CircularProgressIndicator(
-            color: AppColors.primaryText(context),
-          ),
+  Widget _buildProfileSkeleton() {
+    return SafeArea(
+      key: const ValueKey('profile-loading'),
+      child: SkeletonLoading(
+        label: 'Loading profile',
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 120),
+          children: const [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                SkeletonBlock(width: 108, height: 32),
+                SkeletonBlock(width: 44, height: 44, radius: 14),
+              ],
+            ),
+            SizedBox(height: 40),
+            Center(child: SkeletonBlock(width: 112, height: 112, radius: 56)),
+            SizedBox(height: 24),
+            Center(child: SkeletonBlock(width: 148, height: 28)),
+            SizedBox(height: 8),
+            Center(child: SkeletonBlock(width: 168, height: 14)),
+            SizedBox(height: 24),
+            SkeletonStats(count: 3),
+            SizedBox(height: 40),
+            SkeletonRows(count: 3),
+          ],
         ),
-      );
-    }
+      ),
+    );
+  }
 
+  Duration _duration(BuildContext context, Duration duration) =>
+      AppMotion.reduced(context) ? Duration.zero : duration;
+
+  /// Staggered entrance for a top-level section of the profile.
+  Widget _section(int index, Widget child) =>
+      FadeSlideIn(delay: AppMotion.staggerDelay(index), child: child);
+
+  /// Shows an int statistic with a count-up, or the raw text otherwise.
+  Widget _countText(Object? value, TextStyle style) {
+    if (value is int) return AnimatedCount(value: value, style: style);
+    return Text('$value', style: style);
+  }
+
+  Widget _buildProfileContent(BuildContext context) {
+    final user = AppDatabase.currentUser;
+    final workoutPlan = user == null ? null : AppDatabase.workoutPlanFor(user);
     final userName =
         (_userData?['name'] ?? user?.userMetadata?['name'] ?? 'User')
             .toString()
@@ -215,51 +202,49 @@ class _ProfileScreenState extends State<ProfileScreen>
     final userInitials = _getInitials(userName);
     final avatarColor = _getAvatarColor(userName);
 
-    return Scaffold(
-      backgroundColor: AppColors.background(context),
-      body: Stack(
-        children: [
-          // Animated background decoration
-          if (_rotateController != null)
-            Positioned(
-              top: -100,
-              right: -100,
-              child: AnimatedBuilder(
-                animation: _rotateController!,
-                builder: (context, child) {
-                  return Transform.rotate(
-                    angle: _rotateController!.value * 2 * math.pi,
-                    child: Container(
-                      width: 300,
-                      height: 300,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: RadialGradient(
-                          colors: [
-                            AppColors.primaryText(
-                              context,
-                            ).withValues(alpha: 0.03),
-                            Colors.transparent,
-                          ],
-                        ),
+    return Stack(
+      children: [
+        // Animated background decoration
+        if (_rotateController != null)
+          Positioned(
+            top: -100,
+            right: -100,
+            child: AnimatedBuilder(
+              animation: _rotateController!,
+              builder: (context, child) {
+                return Transform.rotate(
+                  angle: _rotateController!.value * 2 * math.pi,
+                  child: Container(
+                    width: 300,
+                    height: 300,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        colors: [
+                          AppColors.primaryText(
+                            context,
+                          ).withValues(alpha: 0.03),
+                          Colors.transparent,
+                        ],
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
+          ),
 
-          SafeArea(
-            child: RefreshIndicator(
-              onRefresh: _loadUserData,
-              color: AppColors.primaryText(context),
-              backgroundColor: AppColors.cardBackground(context),
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  children: [
-                    // Header
+        SafeArea(
+          child: RefreshIndicator.noSpinner(
+            onRefresh: () => _loadUserData(showLoading: true),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                children: [
+                  // Header
+                  _section(
+                    0,
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -272,207 +257,220 @@ class _ProfileScreenState extends State<ProfileScreen>
                             letterSpacing: -1,
                           ),
                         ),
-                        IconButton(
-                          onPressed: () {
-                            _showNotificationSettings(context);
-                          },
-                          icon: Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppColors.cardBackground(context),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: AppColors.cardBorder(context),
-                                width: 1,
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.notifications_outlined,
-                              color: AppColors.secondaryText(context),
-                              size: 22,
-                            ),
-                          ),
-                        ),
+                        if (widget.inbox case final inbox?)
+                          NotificationBell(inbox: inbox),
                       ],
                     ),
+                  ),
 
-                    const SizedBox(height: 40),
+                  const SizedBox(height: 40),
 
-                    // Profile Picture
-                    TweenAnimationBuilder(
-                      tween: Tween<double>(begin: 0, end: 1),
-                      duration: const Duration(milliseconds: 800),
-                      curve: Curves.elasticOut,
-                      builder: (context, double value, child) {
-                        return Transform.scale(
-                          scale: value,
+                  // Profile Picture
+                  TweenAnimationBuilder(
+                    tween: Tween<double>(begin: 0, end: 1),
+                    duration: _duration(
+                      context,
+                      const Duration(milliseconds: 800),
+                    ),
+                    curve: Curves.elasticOut,
+                    builder: (context, double value, child) {
+                      return Transform.scale(
+                        scale: value,
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: [
+                                avatarColor.withValues(alpha: 0.8),
+                                avatarColor,
+                              ],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: avatarColor.withValues(alpha: 0.4),
+                                blurRadius: 30,
+                                spreadRadius: 5,
+                              ),
+                            ],
+                          ),
                           child: Container(
                             padding: const EdgeInsets.all(4),
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              gradient: LinearGradient(
-                                colors: [
-                                  avatarColor.withValues(alpha: 0.8),
-                                  avatarColor,
-                                ],
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: avatarColor.withValues(alpha: 0.4),
-                                  blurRadius: 30,
-                                  spreadRadius: 5,
-                                ),
-                              ],
+                              color: AppColors.background(context),
                             ),
-                            child: Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: AppColors.background(context),
-                              ),
-                              child: GestureDetector(
-                                onTap: _isAvatarUploading ? null : _pickAvatar,
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 60,
-                                      backgroundColor: avatarColor,
-                                      child: _avatarUrl == null
-                                          ? _buildAvatarInitials(userInitials)
-                                          : ClipOval(
-                                              child: Image.network(
-                                                _avatarUrl!,
-                                                width: 120,
-                                                height: 120,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, _, _) =>
-                                                    _buildAvatarInitials(
-                                                      userInitials,
-                                                    ),
-                                              ),
-                                            ),
-                                    ),
-                                    Positioned(
-                                      right: 0,
-                                      bottom: 0,
-                                      child: Container(
-                                        padding: const EdgeInsets.all(8),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.green,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(
-                                            color: AppColors.background(
-                                              context,
-                                            ),
-                                            width: 2,
-                                          ),
-                                        ),
-                                        child: _isAvatarUploading
-                                            ? const SizedBox(
-                                                width: 16,
-                                                height: 16,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: Colors.white,
-                                                    ),
-                                              )
-                                            : const Icon(
-                                                Icons.camera_alt_rounded,
-                                                size: 16,
-                                                color: Colors.white,
-                                              ),
-                                      ),
-                                    ),
-                                  ],
+                            child: CircleAvatar(
+                              radius: 60,
+                              backgroundColor: avatarColor,
+                              child: PopSwitcher(
+                                value: userInitials,
+                                child: Text(
+                                  userInitials,
+                                  style: const TextStyle(
+                                    fontSize: 40,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.white,
+                                    letterSpacing: -1,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        );
-                      },
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    // Name
-                    Text(
-                      userName,
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w900,
-                        color: AppColors.primaryText(context),
-                        letterSpacing: -0.5,
-                      ),
-                    ),
-
-                    const SizedBox(height: 4),
-
-                    Text(
-                      '@$username',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.secondaryText(context),
-                      ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // Email
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.cardBackground(context),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: AppColors.cardBorder(context),
-                          width: 1,
                         ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.email_outlined,
-                            color: AppColors.tertiaryText(context),
-                            size: 16,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            user?.email ?? 'email@example.com',
+                      );
+                    },
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  // Name & email
+                  _section(
+                    1,
+                    Column(
+                      children: [
+                        AnimatedSwitcher(
+                          duration: _duration(context, AppMotion.medium),
+                          transitionBuilder: AppMotion.fadeThrough,
+                          child: Text(
+                            userName,
+                            key: ValueKey(userName),
                             style: TextStyle(
-                              fontSize: 14,
-                              color: AppColors.secondaryText(context),
-                              fontWeight: FontWeight.w500,
+                              fontSize: 28,
+                              fontWeight: FontWeight.w900,
+                              color: AppColors.primaryText(context),
+                              letterSpacing: -0.5,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+
+                        const SizedBox(height: 8),
+
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.cardBackground(context),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: AppColors.cardBorder(context),
+                              width: 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.email_outlined,
+                                color: AppColors.tertiaryText(context),
+                                size: 16,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                user?.email ?? 'email@example.com',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: AppColors.secondaryText(context),
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
 
-                    const SizedBox(height: 40),
+                  const SizedBox(height: 40),
 
-                    // Menu Items
+                  // Stats Cards
+                  _section(
+                    2,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildStatCard(
+                            context,
+                            icon: Icons.local_fire_department_rounded,
+                            value: _userData?['totalPushUps'] ?? 0,
+                            label: 'Total Push Ups',
+                            gradient: [
+                              const Color(0xFFFF6B6B),
+                              const Color(0xFFFF8E53),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildStatCard(
+                            context,
+                            icon: Icons.sports_gymnastics_rounded,
+                            value: _userData?['totalPullUps'] ?? 0,
+                            label: 'Total Pull-ups',
+                            gradient: [
+                              const Color(0xFF03A9F4),
+                              const Color(0xFF0288D1),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildStatCard(
+                            context,
+                            icon: Icons.emoji_events_rounded,
+                            value: _userData?['achievements'] ?? 0,
+                            label: 'Achievements',
+                            gradient: [
+                              const Color(0xFFFFD93D),
+                              const Color(0xFFFFA500),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 40),
+
+                  // Achievements Section
+                  _section(3, _buildAchievementsSection(context)),
+
+                  const SizedBox(height: 40),
+
+                  // Menu Items
+                  _section(
+                    4,
+                    _buildPremiumMenuItem(
+                      context,
+                      icon: Icons.calendar_month_rounded,
+                      text: 'Workout Plan',
+                      subtitle: workoutPlan == null
+                          ? 'Choose a goal and build your weekly plan'
+                          : '${workoutPlan.goal.label} · ${workoutPlan.days} days/week',
+                      onTap: _openWorkoutPlan,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _section(
+                    4,
                     _buildPremiumMenuItem(
                       context,
                       icon: Icons.track_changes_rounded,
-                      text: 'Fitness Goal',
-                      subtitle: fitnessGoalDetails(
-                        _userData?['fitnessGoal'],
-                        (_userData?['weeklyWorkoutGoal'] as num?)?.toInt() ?? 3,
-                      ),
+                      text: 'Push-up Targets',
+                      subtitle:
+                          'Daily goal: ${_userData?['dailyGoal'] ?? 50} push ups',
                       onTap: () {
                         _showSetGoalsDialog(context);
                       },
                     ),
-                    const SizedBox(height: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  _section(
+                    5,
                     _buildPremiumMenuItem(
                       context,
                       icon: Icons.edit_rounded,
@@ -482,7 +480,10 @@ class _ProfileScreenState extends State<ProfileScreen>
                         _showEditProfileDialog(context);
                       },
                     ),
-                    const SizedBox(height: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  _section(
+                    6,
                     _buildPremiumMenuItem(
                       context,
                       icon: Icons.bar_chart_rounded,
@@ -492,20 +493,15 @@ class _ProfileScreenState extends State<ProfileScreen>
                         _showStatistics(context);
                       },
                     ),
-                    const SizedBox(height: 12),
-                    _buildPremiumMenuItem(
-                      context,
-                      icon: Icons.emoji_events_rounded,
-                      text: 'Achievements',
-                      subtitle: 'View your workout milestones',
-                      onTap: () => _showAchievements(context),
-                    ),
-                    const SizedBox(height: 12),
+                  ),
+                  const SizedBox(height: 12),
 
-                    // Theme Toggle - FITUR BARU!
-                    _buildThemeToggle(context),
+                  // Theme Toggle - FITUR BARU!
+                  _section(7, _buildThemeToggle(context)),
 
-                    const SizedBox(height: 12),
+                  const SizedBox(height: 12),
+                  _section(
+                    8,
                     _buildPremiumMenuItem(
                       context,
                       icon: Icons.lock_outline_rounded,
@@ -515,57 +511,65 @@ class _ProfileScreenState extends State<ProfileScreen>
                         _showPrivacySettings(context);
                       },
                     ),
+                  ),
 
-                    const SizedBox(height: 40),
+                  const SizedBox(height: 40),
 
-                    // Logout Button
-                    Container(
-                      width: double.infinity,
-                      height: 60,
-                      decoration: BoxDecoration(
-                        color: AppColors.cardBackground(context),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: Colors.red.withValues(alpha: 0.3),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: () {
-                            _showLogoutDialog(context);
-                          },
+                  // Logout Button
+                  _section(
+                    9,
+                    PressableScale(
+                      child: Container(
+                        width: double.infinity,
+                        height: 60,
+                        decoration: BoxDecoration(
+                          color: AppColors.cardBackground(context),
                           borderRadius: BorderRadius.circular(20),
-                          child: Center(
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.logout_rounded,
-                                  color: Colors.red[400],
-                                  size: 22,
-                                ),
-                                const SizedBox(width: 12),
-                                Text(
-                                  'Logout',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
+                          border: Border.all(
+                            color: Colors.red.withValues(alpha: 0.3),
+                            width: 1.5,
+                          ),
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: () {
+                              _showLogoutDialog(context);
+                            },
+                            borderRadius: BorderRadius.circular(20),
+                            child: Center(
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.logout_rounded,
                                     color: Colors.red[400],
-                                    letterSpacing: 0.5,
+                                    size: 22,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 12),
+                                  Text(
+                                    'Logout',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.red[400],
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
+                  ),
 
-                    const SizedBox(height: 24),
+                  const SizedBox(height: 24),
 
-                    // App Version
+                  // App Version
+                  _section(
+                    10,
                     Text(
                       'Version 1.0.0',
                       style: TextStyle(
@@ -574,11 +578,64 @@ class _ProfileScreenState extends State<ProfileScreen>
                         fontWeight: FontWeight.w500,
                       ),
                     ),
+                  ),
 
-                    const SizedBox(height: 20),
-                  ],
-                ),
+                  const SizedBox(height: 20),
+                ],
               ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatCard(
+    BuildContext context, {
+    required IconData icon,
+    required Object? value,
+    required String label,
+    required List<Color> gradient,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground(context),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.cardBorder(context), width: 1),
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: gradient,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: Colors.white, size: 24),
+          ),
+          const SizedBox(height: 12),
+          _countText(
+            value,
+            TextStyle(
+              color: AppColors.primaryText(context),
+              fontSize: 22,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.5,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.secondaryText(context),
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ],
@@ -593,68 +650,81 @@ class _ProfileScreenState extends State<ProfileScreen>
     required String subtitle,
     required VoidCallback onTap,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.cardBackground(context),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.cardBorder(context), width: 1),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
+    return PressableScale(
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground(context),
           borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.inputBackground(context),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: AppColors.cardBorder(context),
-                      width: 1,
+          border: Border.all(color: AppColors.cardBorder(context), width: 1),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.inputBackground(context),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.cardBorder(context),
+                        width: 1,
+                      ),
+                    ),
+                    child: Icon(
+                      icon,
+                      color: AppColors.primaryText(context),
+                      size: 22,
                     ),
                   ),
-                  child: Icon(
-                    icon,
-                    color: AppColors.primaryText(context),
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        text,
-                        style: TextStyle(
-                          color: AppColors.primaryText(context),
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          text,
+                          style: TextStyle(
+                            color: AppColors.primaryText(context),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          color: AppColors.tertiaryText(context),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                        const SizedBox(height: 4),
+                        AnimatedSwitcher(
+                          duration: _duration(context, AppMotion.fast),
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              ...previous,
+                              if (current != null) current,
+                            ],
+                          ),
+                          child: Text(
+                            subtitle,
+                            key: ValueKey(subtitle),
+                            style: TextStyle(
+                              color: AppColors.tertiaryText(context),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                Icon(
-                  Icons.arrow_forward_ios_rounded,
-                  color: AppColors.tertiaryText(context),
-                  size: 16,
-                ),
-              ],
+                  Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    color: AppColors.tertiaryText(context),
+                    size: 16,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -666,107 +736,156 @@ class _ProfileScreenState extends State<ProfileScreen>
   Widget _buildThemeToggle(BuildContext context) {
     return Consumer<ThemeProvider>(
       builder: (context, themeProvider, child) {
-        return Container(
-          decoration: BoxDecoration(
-            color: AppColors.cardBackground(context),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.cardBorder(context), width: 1),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              onTap: () {
-                themeProvider.toggleTheme();
-              },
+        final isDark = themeProvider.isDarkMode;
+        final toggleDuration = _duration(context, AppMotion.medium);
+        return PressableScale(
+          child: Container(
+            decoration: BoxDecoration(
+              color: AppColors.cardBackground(context),
               borderRadius: BorderRadius.circular(20),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.inputBackground(context),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: AppColors.cardBorder(context),
-                          width: 1,
+              border: Border.all(
+                color: AppColors.cardBorder(context),
+                width: 1,
+              ),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: () {
+                  themeProvider.toggleTheme();
+                },
+                borderRadius: BorderRadius.circular(20),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.inputBackground(context),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: AppColors.cardBorder(context),
+                            width: 1,
+                          ),
+                        ),
+                        // Sun and moon swap with a quarter turn.
+                        child: AnimatedSwitcher(
+                          duration: toggleDuration,
+                          switchInCurve: AppMotion.bounce,
+                          switchOutCurve: AppMotion.exit,
+                          transitionBuilder: (child, animation) =>
+                              RotationTransition(
+                                turns: Tween<double>(
+                                  begin: -0.25,
+                                  end: 0,
+                                ).animate(animation),
+                                child: ScaleTransition(
+                                  scale: animation,
+                                  child: FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  ),
+                                ),
+                              ),
+                          child: Icon(
+                            isDark
+                                ? Icons.dark_mode_rounded
+                                : Icons.light_mode_rounded,
+                            key: ValueKey(isDark),
+                            color: isDark ? Colors.white : Colors.amber,
+                            size: 22,
+                          ),
                         ),
                       ),
-                      child: Icon(
-                        themeProvider.isDarkMode
-                            ? Icons.dark_mode_rounded
-                            : Icons.light_mode_rounded,
-                        color: themeProvider.isDarkMode
-                            ? Colors.white
-                            : Colors.amber,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            themeProvider.isDarkMode
-                                ? 'Dark Mode'
-                                : 'Light Mode',
-                            style: TextStyle(
-                              color: AppColors.primaryText(context),
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Tap to switch theme',
-                            style: TextStyle(
-                              color: AppColors.tertiaryText(context),
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 300),
-                      width: 50,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(20),
-                        color: themeProvider.isDarkMode
-                            ? AppColors.green
-                            : Colors.amber,
-                      ),
-                      child: Stack(
-                        children: [
-                          AnimatedPositioned(
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                            left: themeProvider.isDarkMode ? 24 : 2,
-                            top: 2,
-                            child: Container(
-                              width: 24,
-                              height: 24,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.2),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 2),
-                                  ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: toggleDuration,
+                              switchInCurve: AppMotion.enter,
+                              switchOutCurve: AppMotion.exit,
+                              layoutBuilder: (current, previous) => Stack(
+                                alignment: Alignment.centerLeft,
+                                children: [
+                                  ...previous,
+                                  if (current != null) current,
                                 ],
                               ),
+                              transitionBuilder: (child, animation) =>
+                                  FadeTransition(
+                                    opacity: animation,
+                                    child: SlideTransition(
+                                      position: Tween<Offset>(
+                                        begin: const Offset(0, 0.35),
+                                        end: Offset.zero,
+                                      ).animate(animation),
+                                      child: child,
+                                    ),
+                                  ),
+                              child: Text(
+                                isDark ? 'Dark Mode' : 'Light Mode',
+                                key: ValueKey(isDark),
+                                style: TextStyle(
+                                  color: AppColors.primaryText(context),
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 4),
+                            Text(
+                              'Tap to switch theme',
+                              style: TextStyle(
+                                color: AppColors.tertiaryText(context),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                      AnimatedContainer(
+                        duration: toggleDuration,
+                        curve: AppMotion.standard,
+                        width: 50,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          color: isDark ? AppColors.green : Colors.amber,
+                        ),
+                        child: Stack(
+                          children: [
+                            AnimatedPositioned(
+                              duration: toggleDuration,
+                              curve: AppMotion.standard,
+                              left: isDark ? 24 : 2,
+                              top: 2,
+                              child: Container(
+                                width: 24,
+                                height: 24,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.white,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.2,
+                                      ),
+                                      blurRadius: 4,
+                                      offset: const Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -791,172 +910,111 @@ class _ProfileScreenState extends State<ProfileScreen>
 
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          backgroundColor: AppColors.cardBackground(context),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: BorderSide(color: AppColors.cardBorder(context), width: 1),
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.cardBackground(context),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: AppColors.cardBorder(context), width: 1),
+        ),
+        title: Text(
+          'Edit Profile',
+          style: TextStyle(
+            color: AppColors.primaryText(context),
+            fontWeight: FontWeight.w900,
           ),
-          title: Text(
-            'Edit Profile',
-            style: TextStyle(
-              color: AppColors.primaryText(context),
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                textCapitalization: TextCapitalization.words,
-                style: TextStyle(color: AppColors.primaryText(context)),
-                decoration: InputDecoration(
-                  labelText: 'Display name',
-                  labelStyle: TextStyle(
-                    color: AppColors.secondaryText(context),
-                  ),
-                  filled: true,
-                  fillColor: AppColors.inputBackground(context),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: usernameController,
-                textCapitalization: TextCapitalization.none,
-                autocorrect: false,
-                style: TextStyle(color: AppColors.primaryText(context)),
-                decoration: InputDecoration(
-                  labelText: 'Username',
-                  prefixText: '@',
-                  helperText: '3–30 letters, numbers, dots, or underscores',
-                  labelStyle: TextStyle(
-                    color: AppColors.secondaryText(context),
-                  ),
-                  helperStyle: TextStyle(
-                    color: AppColors.tertiaryText(context),
-                  ),
-                  filled: true,
-                  fillColor: AppColors.inputBackground(context),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogContext),
-              child: Text(
-                'Cancel',
-                style: TextStyle(
-                  color: AppColors.secondaryText(context),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      final currentUser = AppDatabase.currentUser;
-                      final name = nameController.text.trim();
-                      final username = usernameController.text
-                          .trim()
-                          .toLowerCase();
-                      if (currentUser == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Sign in to edit your profile.'),
-                          ),
-                        );
-                        return;
-                      }
-                      if (name.isEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Display name cannot be empty.'),
-                          ),
-                        );
-                        return;
-                      }
-                      if (!RegExp(r'^[a-z0-9._]{3,30}$').hasMatch(username)) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Username must be 3–30 characters using letters, numbers, dots, or underscores.',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-
-                      setDialogState(() => saving = true);
-                      try {
-                        await AppDatabase.updateProfile(currentUser.id, {
-                          'name': name,
-                          'username': username,
-                        });
-                        await _loadUserData();
-                        if (!dialogContext.mounted) return;
-                        Navigator.pop(dialogContext);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Profile updated successfully.'),
-                          ),
-                        );
-                      } catch (error) {
-                        if (!dialogContext.mounted) return;
-                        setDialogState(() => saving = false);
-                        final message =
-                            error is PostgrestException && error.code == '23505'
-                            ? 'That username is already taken.'
-                            : 'Could not update profile: $error';
-                        ScaffoldMessenger.of(
-                          dialogContext,
-                        ).showSnackBar(SnackBar(content: Text(message)));
-                      }
-                    },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.isDark(context)
-                    ? Colors.white
-                    : Colors.black,
-                foregroundColor: AppColors.isDark(context)
-                    ? Colors.black
-                    : Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 12,
-                ),
-                shape: RoundedRectangleBorder(
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              style: TextStyle(color: AppColors.primaryText(context)),
+              decoration: InputDecoration(
+                labelText: 'Name',
+                labelStyle: TextStyle(color: AppColors.secondaryText(context)),
+                filled: true,
+                fillColor: AppColors.inputBackground(context),
+                border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
                 ),
               ),
-              child: saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text(
-                      'Save',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
             ),
           ],
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              'Cancel',
+              style: TextStyle(
+                color: AppColors.secondaryText(context),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final user = AppDatabase.currentUser;
+              if (user != null) {
+                await AppDatabase.updateProfile(user.id, {
+                  'name': nameController.text,
+                });
+                await Supabase.instance.client.auth.updateUser(
+                  UserAttributes(data: {'name': nameController.text}),
+                );
+                await _loadUserData();
+                if (context.mounted) Navigator.pop(context);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: const Text('Profile updated successfully!'),
+                      backgroundColor: Colors.green[600],
+                      behavior: SnackBarBehavior.floating,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  );
+                }
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.isDark(context)
+                  ? Colors.white
+                  : Colors.black,
+              foregroundColor: AppColors.isDark(context)
+                  ? Colors.black
+                  : Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Save',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
       ),
-    ).whenComplete(() {
-      nameController.dispose();
-      usernameController.dispose();
-    });
+    );
+  }
+
+  Future<void> _openWorkoutPlan() async {
+    final user = AppDatabase.currentUser;
+    if (user == null) return;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => WorkoutPlanScreen(
+          initial: AppDatabase.workoutPlanFor(user),
+          inProfile: true,
+          onSave: (plan) => AppDatabase.saveWorkoutPlan(user.id, plan),
+        ),
+      ),
+    );
+    if (!mounted || saved != true) return;
+    setState(() {});
   }
 
   void _showSetGoalsDialog(BuildContext context) {
@@ -1270,136 +1328,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  Future<void> _showNotificationSettings(BuildContext context) async {
-    final preferences = await SharedPreferences.getInstance();
-    final defaultReminderTime = TimeOfDay.fromDateTime(
-      DateTime.now().add(const Duration(minutes: 6)),
-    );
-    var isEnabled = preferences.getBool('workoutReminderEnabled') ?? false;
-    var hour =
-        preferences.getInt('workoutReminderHour') ?? defaultReminderTime.hour;
-    var minute =
-        preferences.getInt('workoutReminderMinute') ??
-        defaultReminderTime.minute;
-    if (!context.mounted) return;
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          backgroundColor: AppColors.cardBackground(context),
-          title: Text(
-            'Notification Settings',
-            style: TextStyle(color: AppColors.primaryText(context)),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Workout reminder'),
-                subtitle: Text(
-                  'Daily at ${TimeOfDay(hour: hour, minute: minute).format(context)}',
-                ),
-                value: isEnabled,
-                onChanged: (enabled) async {
-                  try {
-                    if (enabled) {
-                      final permissionGranted = await WorkoutReminderService
-                          .instance
-                          .requestPermission();
-                      if (!permissionGranted) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Allow notifications to turn on workout reminders.',
-                              ),
-                            ),
-                          );
-                        }
-                        return;
-                      }
-                      await WorkoutReminderService.instance
-                          .scheduleDailyReminder(hour: hour, minute: minute);
-                    } else {
-                      await WorkoutReminderService.instance
-                          .cancelDailyReminder();
-                    }
-                    await preferences.setInt('workoutReminderHour', hour);
-                    await preferences.setInt('workoutReminderMinute', minute);
-                    await preferences.setBool(
-                      'workoutReminderEnabled',
-                      enabled,
-                    );
-                    if (!dialogContext.mounted) return;
-                    setDialogState(() => isEnabled = enabled);
-                  } catch (error) {
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Could not update workout reminder: $error',
-                        ),
-                      ),
-                    );
-                  }
-                },
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  final selectedTime = await showTimePicker(
-                    context: dialogContext,
-                    initialTime: TimeOfDay(hour: hour, minute: minute),
-                  );
-                  if (selectedTime == null) return;
-
-                  try {
-                    if (isEnabled) {
-                      await WorkoutReminderService.instance
-                          .scheduleDailyReminder(
-                            hour: selectedTime.hour,
-                            minute: selectedTime.minute,
-                          );
-                    }
-                    await preferences.setInt(
-                      'workoutReminderHour',
-                      selectedTime.hour,
-                    );
-                    await preferences.setInt(
-                      'workoutReminderMinute',
-                      selectedTime.minute,
-                    );
-                    if (!dialogContext.mounted) return;
-                    setDialogState(() {
-                      hour = selectedTime.hour;
-                      minute = selectedTime.minute;
-                    });
-                  } catch (error) {
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('Could not update reminder time: $error'),
-                      ),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.schedule),
-                label: const Text('Change reminder time'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Done'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _showPrivacySettings(BuildContext context) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Privacy settings coming soon!')),
@@ -1537,8 +1465,9 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Text(
-                '$unlockedCount/${achievements.length}',
+              child: AnimatedCount(
+                value: unlockedCount,
+                format: (value) => '$value/${achievements.length}',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 14,
@@ -1563,14 +1492,17 @@ class _ProfileScreenState extends State<ProfileScreen>
             final achievement = achievements[index];
             final unlocked = achievement['unlocked'] as bool;
 
-            return GestureDetector(
+            final tile = GestureDetector(
               onTap: () {
                 _showAchievementDetail(context, achievement);
               },
-              child: Container(
+              child: AnimatedContainer(
+                duration: _duration(context, AppMotion.medium),
+                curve: AppMotion.standard,
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: unlocked
+                      ? const Color(0xFFFFD700).withValues(alpha: 0.1)
                       ? const Color(0xFFFFD700).withValues(alpha: 0.1)
                       : AppColors.cardBackground(context),
                   borderRadius: BorderRadius.circular(16),
@@ -1619,6 +1551,11 @@ class _ProfileScreenState extends State<ProfileScreen>
                   ],
                 ),
               ),
+            );
+            return FadeSlideIn(
+              delay: AppMotion.staggerDelay(3) + AppMotion.staggerDelay(index),
+              offsetY: 12,
+              child: PressableScale(scale: 0.94, child: tile),
             );
           },
         ),
@@ -1694,6 +1631,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 decoration: BoxDecoration(
                   color: unlocked
+                      ? const Color(0xFFFFD700).withValues(alpha: 0.2)
                       ? const Color(0xFFFFD700).withValues(alpha: 0.2)
                       : AppColors.inputBackground(context),
                   borderRadius: BorderRadius.circular(12),

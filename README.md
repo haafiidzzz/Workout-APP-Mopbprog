@@ -1,10 +1,10 @@
-![alt text](image.png)# 💪 PushX - AI-Powered Workout Counter
+# 💪 PushX - AI-Powered Workout Counter
 
 <div align="center">
 
 ![Flutter](https://img.shields.io/badge/Flutter-3.9.2-02569B?style=for-the-badge&logo=flutter)
 ![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)
-![ML Kit](https://img.shields.io/badge/ML_Kit-4285F4?style=for-the-badge&logo=google&logoColor=white)
+![MediaPipe](https://img.shields.io/badge/MediaPipe-0097A7?style=for-the-badge&logo=google&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
 **Smart Push-Up and Pull-Up Counter with Real-Time Pose Detection**
@@ -32,7 +32,7 @@
 ## ✨ Features
 
 ### 🎯 Core Features
-- **Real-Time Pose Detection**: Google ML Kit mendeteksi pose latihan melalui kamera
+- **Real-Time Pose Detection**: Google MediaPipe Pose Landmarker (model *full*) mendeteksi 33 titik tubuh plus koordinat 3D langsung di perangkat
 - **Smart Counting Algorithm**: Push-up, pull-up, sit-up, dan squat memakai pelacakan fase pose yang distabilkan; plank menghitung durasi hanya saat postur terdeteksi
 - **Pose Calibration**: Mengukur posisi lengan lurus dan tekuk untuk menyesuaikan ambang deteksi dengan gerakan pengguna
 - **Workout Preparation**: Setiap gerakan menampilkan instruksi sebelum kamera dibuka dan hitung mundur 10 detik sebelum tracking dimulai
@@ -73,13 +73,21 @@ lib/
 ├── screens/                 # 📱 UI Layer
 │   ├── home_screen.dart         # Dashboard utama
 │   ├── login_screen.dart        # Login & register
-│   ├── pushup_screen.dart       # Camera & detection screen
+│   ├── pushup_screen.dart       # Workout catalog & instructions
+│   ├── workout_session_screen.dart  # Camera session for all 5 exercises
+│   ├── workout_summary_screen.dart  # Summary, save status & retry
 │   ├── history_screen.dart      # Statistik & grafik
 │   └── challenge_screen.dart    # Leaderboard
 │
 ├── services/                # 🔧 Business Logic Layer
 │   ├── app_database.dart         # Supabase Auth & database access
-│   └── pose_detector_service.dart  # ML Kit pose detection
+│   ├── voice_coach.dart          # Spoken corrections (flutter_tts)
+│   └── pose/
+│       ├── pose_estimator.dart   # MediaPipe Pose Landmarker wrapper
+│       ├── exercise_tracker.dart # Rules, rep counting, posture cues
+│       ├── body_pose.dart        # Library-independent pose model
+│       ├── camera_geometry.dart  # Rotation, mirroring, YUV → RGB
+│       └── one_euro_filter.dart  # Angle smoothing
 │
 ├── utils/                   # 🛠️ Utility Layer
 │   ├── pose_painter.dart        # Canvas untuk skeleton overlay
@@ -87,7 +95,8 @@ lib/
 │   └── theme_provider.dart      # Theme state management
 │
 └── assets/                  # 📦 Assets
-    └── logopushup.jpg          # App logo
+    ├── logopushup.jpg          # App logo
+    └── models/pose_landmarker_full.task  # MediaPipe pose model
 ```
 
 ### **Data Flow**
@@ -101,7 +110,7 @@ lib/
                          ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                    Business Logic                            │
-│  • PoseDetectorService (ML Kit)                             │
+│  • MediaPipePoseEstimator → ExerciseTracker → VoiceCoach    │
 │  • ThemeProvider (State Management)                          │
 │  • Supabase Auth & Postgres Services                        │
 └────────────────────────┬────────────────────────────────────┘
@@ -111,7 +120,7 @@ lib/
 │                     Data Layer                               │
 │  • Supabase Auth                                             │
 │  • Supabase Postgres (profiles, sessions, progress)         │
-│  • ML Kit Pose Detection Model                              │
+│  • MediaPipe Pose Landmarker model (on device)              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -119,20 +128,29 @@ lib/
 
 ## 🧠 Rep Detection Algorithm
 
-### **Elbow Angle Phase Detection**
+### **Joint-Angle Cycle Detection** (`ExerciseTracker`)
 
 ```dart
-// Initialize at full elbow extension (>= 150 degrees).
-// Detect flexion (<= 100 degrees), then count on return to extension.
-// Each phase transition must remain stable for 3 processed frames.
+// Primary joint per exercise: elbow (push-up, pull-up), hip (sit-up),
+// knee (squat). Angles come from MediaPipe's 3D world landmarks, so they do
+// not depend on camera angle, and are smoothed with a One Euro filter.
+// A rep = stable start position -> past the bottom threshold -> back to start.
+// Each transition must hold for 3 frames. Partial reps, reps with a confirmed
+// posture fault, and reps interrupted by >0.6 s of lost tracking are dropped.
 // Optional calibration derives both thresholds from the user's captured range.
 ```
 
-### **Performance Optimizations**
-- ✅ **FPS Throttling**: Process setiap 100ms (10 FPS) untuk stabilitas
-- ✅ **Smoothing Filter**: Moving average untuk mengurangi jittering
-- ✅ **Arm Selection**: Menggunakan satu atau kedua lengan berdasarkan confidence landmark
-- ✅ **Anti Double-Count**: Debounce 800ms antar hitungan
+### **Posture Checks & Voice**
+- Push-up / plank: body line shoulder–hip–ankle (sagging vs. piked hips)
+- Pull-up: hip swing relative to the shoulders
+- Sit-up: knees kept bent · Squat: chest up (torso lean)
+- Faults must persist 350 ms to be confirmed (with hysteresis) before the
+  same text is shown and spoken; voice has per-cue cooldowns and can be muted
+
+### **Performance**
+- ✅ **Live-stream mode**: MediaPipe drops stale frames instead of lagging
+- ✅ **Deferred conversion**: YUV → RGB only for frames the model processes
+- ✅ **Sticky side selection**: uses the body side facing the camera
 
 ---
 
@@ -170,7 +188,8 @@ Never commit or share the Firebase service-account file or Supabase
 - Dart SDK ^3.0.0
 - Android Studio / VS Code
 - Supabase project with email/password authentication enabled
-- Google ML Kit
+- Android device with API 28+ (MediaPipe Tasks requirement)
+- Internet on the first build (the MediaPipe build hook downloads its runtime)
 
 ### **Setup Steps**
 
@@ -277,9 +296,10 @@ class AppColors {
 <uses-permission android:name="android.permission.INTERNET"/>
 ```
 
-### **ML Kit Model Not Found**
+### **Pose model / MediaPipe runtime not found**
 ```bash
-# Enable ProGuard rules
+# The model ships in assets/models/; the native runtime is fetched by the
+# mediapipe_vision build hook (needs network on the first build).
 flutter clean
 flutter pub get
 flutter build apk
@@ -326,7 +346,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - [Flutter](https://flutter.dev/) - UI Framework
 - [Supabase](https://supabase.com/) - Database & Authentication
-- [Google ML Kit](https://developers.google.com/ml-kit) - Pose Detection
+- [Google MediaPipe](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker) - Pose Landmarker
 - [FL Chart](https://pub.dev/packages/fl_chart) - Charts Library
 
 ---

@@ -1,23 +1,31 @@
 import 'package:flutter/material.dart';
 import '../services/app_database.dart';
-import '../utils/fitness_goal_utils.dart';
-import '../utils/workout_session_utils.dart';
-import 'pushup_screen.dart';
+import '../services/notification_inbox.dart';
 import 'history_screen.dart';
+import 'notifications_screen.dart';
 import 'challenge_screen.dart';
 import '../utils/app_colors.dart';
+import '../utils/motion.dart';
+import '../utils/skeleton.dart';
+import '../utils/workout_session_summary.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.inbox});
+
+  final NotificationInbox? inbox;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _pulseController;
+class _HomeScreenState extends State<HomeScreen> {
   Map<String, dynamic>? _userData;
+
+  // Keep one subscription so rebuilds never re-subscribe and flash a loading state.
+  late final Stream<List<Map<String, dynamic>>> _sessions =
+      AppDatabase.currentUser == null
+      ? Stream.value(const <Map<String, dynamic>>[])
+      : AppDatabase.watchSessions(AppDatabase.currentUser!.id);
   bool _isLoading = true;
 
   final List<Color> avatarColors = [
@@ -34,18 +42,7 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void initState() {
     super.initState();
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat(reverse: true);
-
     _loadUserData();
-  }
-
-  @override
-  void dispose() {
-    _pulseController?.dispose();
-    super.dispose();
   }
 
   Future<void> _loadUserData() async {
@@ -104,30 +101,6 @@ class _HomeScreenState extends State<HomeScreen>
     }
   }
 
-  Color _getStatusColor(int pushUps) {
-    if (pushUps >= 100) {
-      return const Color(0xFFCDDC39); // Excellent - Lime
-    } else if (pushUps >= 50) {
-      return const Color(0xFF8BC34A); // Good - Light Green
-    } else if (pushUps >= 25) {
-      return const Color(0xFF03A9F4); // Great - Blue
-    } else {
-      return const Color(0xFFFF9800); // Keep Going - Orange
-    }
-  }
-
-  String _getStatusText(int pushUps) {
-    if (pushUps >= 100) {
-      return 'EXCELLENT';
-    } else if (pushUps >= 50) {
-      return 'GOOD';
-    } else if (pushUps >= 25) {
-      return 'GREAT';
-    } else {
-      return 'KEEP GOING';
-    }
-  }
-
   String _getInitials(String name) {
     if (name.isEmpty || name.trim().isEmpty) return 'U';
 
@@ -172,14 +145,12 @@ class _HomeScreenState extends State<HomeScreen>
     return Scaffold(
       backgroundColor: AppColors.background(context),
       body: SafeArea(
-        child: RefreshIndicator(
+        child: RefreshIndicator.noSpinner(
           onRefresh: _loadUserData,
-          color: AppColors.primaryText(context),
-          backgroundColor: AppColors.cardBackground(context),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(24.0),
-            children: [
+            children: AppMotion.staggered([
               // Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -197,62 +168,73 @@ class _HomeScreenState extends State<HomeScreen>
                           ),
                         ),
                         const SizedBox(height: 4),
-                        _isLoading
-                            ? Container(
-                                width: 150,
-                                height: 28,
-                                decoration: BoxDecoration(
-                                  color: AppColors.cardBackground(context),
-                                  borderRadius: BorderRadius.circular(8),
+                        AnimatedSwitcher(
+                          duration: AppMotion.medium,
+                          switchInCurve: AppMotion.enter,
+                          switchOutCurve: AppMotion.exit,
+                          layoutBuilder: (current, previous) => Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [...previous, ?current],
+                          ),
+                          child: _isLoading
+                              ? const SkeletonLoading(
+                                  key: ValueKey('name-loading'),
+                                  label: 'Loading profile',
+                                  child: SkeletonBlock(width: 150, height: 28),
+                                )
+                              : Text(
+                                  userName,
+                                  key: ValueKey('name-$userName'),
+                                  style: TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w900,
+                                    color: AppColors.primaryText(context),
+                                    letterSpacing: -0.5,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
                                 ),
-                              )
-                            : Text(
-                                userName,
-                                style: TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppColors.primaryText(context),
-                                  letterSpacing: -0.5,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                        ),
                       ],
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: [
-                          avatarColor.withValues(alpha: 0.8),
-                          avatarColor,
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.all(2),
+                  if (_isLoading)
+                    const SkeletonBlock(width: 66, height: 66, radius: 33)
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(3),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: AppColors.background(context),
+                        gradient: LinearGradient(
+                          colors: [avatarColor.withOpacity(0.8), avatarColor],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
                       ),
-                      child: CircleAvatar(
-                        radius: 28,
-                        backgroundColor: avatarColor,
-                        child: Text(
-                          userInitials,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            letterSpacing: -0.5,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.background(context),
+                        ),
+                        child: CircleAvatar(
+                          radius: 28,
+                          backgroundColor: avatarColor,
+                          child: Text(
+                            userInitials,
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                              letterSpacing: -0.5,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
+                  if (widget.inbox case final inbox?) ...[
+                    const SizedBox(width: 12),
+                    NotificationBell(inbox: inbox),
+                  ],
                 ],
               ),
 
@@ -260,72 +242,83 @@ class _HomeScreenState extends State<HomeScreen>
 
               // Summary Cards (3 Cards in Row - Compact)
               StreamBuilder<List<Map<String, dynamic>>>(
-                stream: user == null
-                    ? const Stream.empty()
-                    : AppDatabase.watchSessions(user.id),
+                stream: _sessions,
                 builder: (context, snapshot) {
-                  int todayActivityCount = 0;
+                  int todayPushUps = 0;
+                  var todaySessions = const <WorkoutSessionSummary>[];
                   if (snapshot.hasData) {
                     final today = DateTime.now();
-                    todayActivityCount = snapshot.data!.where((data) {
-                      final timestamp = parseDatabaseDate(
-                        data['timestamp'],
-                      )?.toLocal();
-                      return timestamp != null &&
-                          timestamp.year == today.year &&
-                          timestamp.month == today.month &&
-                          timestamp.day == today.day;
-                    }).length;
+                    todaySessions = snapshot.data!
+                        .map(WorkoutSessionSummary.fromMap)
+                        .where((s) => s.isOnDay(today))
+                        .toList();
+                    todayPushUps = todaySessions.fold<int>(
+                      0,
+                      (sum, s) => sum + s.pushUps,
+                    );
                   }
 
-                  return Row(
+                  return Column(
                     children: [
-                      // Card 1: Total Push-ups
-                      Expanded(
-                        child: _buildCompactSummaryCard(
-                          context,
-                          icon: Icons.trending_up_rounded,
-                          value: _isLoading
-                              ? '...'
-                              : '${_userData?['totalPushUps'] ?? 0}',
-                          label: 'Total',
-                          gradient: [
-                            const Color(0xFFCDDC39),
-                            const Color(0xFF8BC34A),
-                          ],
-                        ),
+                      Row(
+                        children: [
+                          // Card 1: Total Push-ups
+                          Expanded(
+                            child: _buildCompactSummaryCard(
+                              context,
+                              icon: Icons.trending_up_rounded,
+                              value: _isLoading
+                                  ? null
+                                  : (_userData?['totalPushUps'] as num?) ?? 0,
+                              label: 'Total',
+                              gradient: [
+                                const Color(0xFFCDDC39),
+                                const Color(0xFF8BC34A),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          // Card 2: Push-up Today
+                          Expanded(
+                            child: _buildCompactSummaryCard(
+                              context,
+                              icon: Icons.today_rounded,
+                              value:
+                                  snapshot.connectionState ==
+                                          ConnectionState.waiting &&
+                                      !snapshot.hasData
+                                  ? null
+                                  : todayPushUps,
+                              label: 'Today',
+                              gradient: [
+                                const Color(0xFF03A9F4),
+                                const Color(0xFF0288D1),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          // Card 3: Daily Goal
+                          Expanded(
+                            child: _buildCompactSummaryCard(
+                              context,
+                              icon: Icons.track_changes_rounded,
+                              value: _isLoading
+                                  ? null
+                                  : (_userData?['dailyGoal'] as num?) ?? 50,
+                              label: 'Goal',
+                              gradient: [
+                                const Color(0xFFFF9800),
+                                const Color(0xFFFF5722),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      // Card 2: Push-up Today
-                      Expanded(
-                        child: _buildCompactSummaryCard(
-                          context,
-                          icon: Icons.today_rounded,
-                          value: todayActivityCount.toString(),
-                          label: 'Today',
-                          gradient: [
-                            const Color(0xFF03A9F4),
-                            const Color(0xFF0288D1),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      // Card 3: Daily goal
-                      Expanded(
-                        child: _buildCompactSummaryCard(
-                          context,
-                          icon: Icons.track_changes_rounded,
-                          value: _isLoading
-                              ? '...'
-                              : fitnessGoalLabel(
-                                  _userData?['fitnessGoal'],
-                                ).toUpperCase(),
-                          label: 'Goal',
-                          gradient: [
-                            const Color(0xFFFF9800),
-                            const Color(0xFFFF5722),
-                          ],
-                        ),
+                      AnimatedSize(
+                        duration: AppMotion.medium,
+                        curve: AppMotion.standard,
+                        alignment: Alignment.topCenter,
+                        child: _buildTodayByExercise(todaySessions),
                       ),
                     ],
                   );
@@ -335,173 +328,84 @@ class _HomeScreenState extends State<HomeScreen>
               const SizedBox(height: 24),
 
               // Challenge Card
-              GestureDetector(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => const ChallengeScreen(),
+              PressableScale(
+                child: GestureDetector(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const ChallengeScreen(),
+                      ),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFFFD700).withOpacity(0.3),
+                          blurRadius: 20,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
                     ),
-                  );
-                },
-                child: Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.2),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Icon(
+                            Icons.emoji_events_rounded,
+                            color: Colors.white,
+                            size: 32,
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                '🏆 Join Challenge',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Compete & climb the leaderboard!',
+                                style: TextStyle(
+                                  color: Colors.white.withOpacity(0.9),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          color: Colors.white.withOpacity(0.8),
+                          size: 20,
+                        ),
+                      ],
                     ),
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFFFFD700).withValues(alpha: 0.3),
-                        blurRadius: 20,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: const Icon(
-                          Icons.emoji_events_rounded,
-                          color: Colors.white,
-                          size: 32,
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              '🏆 Join Challenge',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Compete & climb the leaderboard!',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(
-                        Icons.arrow_forward_ios_rounded,
-                        color: Colors.white.withValues(alpha: 0.8),
-                        size: 20,
-                      ),
-                    ],
                   ),
                 ),
               ),
 
               const SizedBox(height: 24),
-
-              // START Button
-              if (_pulseController != null)
-                AnimatedBuilder(
-                  animation: _pulseController!,
-                  builder: (context, child) {
-                    return Container(
-                      width: double.infinity,
-                      height: 85,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(24),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.isDark(context)
-                                ? Colors.white.withValues(
-                                    alpha:
-                                        0.1 + (_pulseController!.value * 0.1),
-                                  )
-                                : Colors.black.withValues(
-                                    alpha:
-                                        0.1 + (_pulseController!.value * 0.1),
-                                  ),
-                            blurRadius: 20 + (_pulseController!.value * 10),
-                            spreadRadius: 2,
-                          ),
-                        ],
-                      ),
-                      child: child,
-                    );
-                  },
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => const PushupScreen(),
-                        ),
-                      ).then((_) {
-                        _loadUserData();
-                      });
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.isDark(context)
-                          ? Colors.white
-                          : Colors.black,
-                      foregroundColor: AppColors.isDark(context)
-                          ? Colors.black
-                          : Colors.white,
-                      padding: EdgeInsets.zero,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(24),
-                      ),
-                    ),
-                    child: Center(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppColors.isDark(context)
-                                  ? Colors.black
-                                  : Colors.white,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Icon(
-                              Icons.play_arrow_rounded,
-                              color: AppColors.isDark(context)
-                                  ? Colors.white
-                                  : Colors.black,
-                              size: 32,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          const Text(
-                            'START',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 1.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-
-              const SizedBox(height: 40),
 
               // Section Header
               Row(
@@ -541,99 +445,21 @@ class _HomeScreenState extends State<HomeScreen>
 
               // Recent activity from Supabase
               StreamBuilder<List<Map<String, dynamic>>>(
-                stream: user == null
-                    ? const Stream.empty()
-                    : AppDatabase.watchSessions(user.id, limit: 3),
+                stream: _sessions,
                 builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20.0),
-                        child: CircularProgressIndicator(
-                          color: AppColors.primaryText(context),
-                        ),
-                      ),
-                    );
-                  }
-
-                  if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                    return Container(
-                      padding: const EdgeInsets.all(32),
-                      decoration: BoxDecoration(
-                        color: AppColors.cardBackground(context),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: AppColors.cardBorder(context),
-                          width: 1,
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(
-                            Icons.fitness_center_rounded,
-                            size: 48,
-                            color: AppColors.secondaryText(context),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'No activity yet',
-                            style: TextStyle(
-                              color: AppColors.primaryText(context),
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Start your first workout!',
-                            style: TextStyle(
-                              color: AppColors.secondaryText(context),
-                              fontSize: 14,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-
-                  final sessions = snapshot.data!;
-
-                  return Column(
-                    children: List.generate(sessions.length, (index) {
-                      final session = sessions[index];
-                      final timestamp =
-                          parseDatabaseDate(session['timestamp']) ??
-                          DateTime.now();
-                      final activityAmount = workoutSessionActivityAmount(
-                        session,
-                      );
-                      final duration = session['duration'] ?? '0m 0s';
-                      final statusColor = _getStatusColor(activityAmount);
-                      final status = _getStatusText(activityAmount);
-
-                      return Column(
-                        children: [
-                          _buildPremiumHistoryItem(
-                            context,
-                            date: timestamp.day.toString(),
-                            month: _getMonthName(timestamp.month),
-                            status: status,
-                            value: workoutSessionLabel(session),
-                            duration: duration,
-                            statusColor: statusColor,
-                          ),
-                          if (index < sessions.length - 1)
-                            const SizedBox(height: 12),
-                        ],
-                      );
-                    }),
+                  return AnimatedSwitcher(
+                    duration: AppMotion.medium,
+                    switchInCurve: AppMotion.enter,
+                    switchOutCurve: AppMotion.exit,
+                    transitionBuilder: AppMotion.fadeThrough,
+                    layoutBuilder: AppMotion.topLayout,
+                    child: _buildRecentActivity(snapshot),
                   );
                 },
               ),
 
               const SizedBox(height: 20),
-            ],
+            ]),
           ),
         ),
       ),
@@ -658,10 +484,174 @@ class _HomeScreenState extends State<HomeScreen>
     return months[month - 1];
   }
 
+  /// Today's results per exercise, each with its own unit, so plank seconds
+  /// are never added to repetitions.
+  Widget _buildTodayByExercise(List<WorkoutSessionSummary> sessions) {
+    if (sessions.isEmpty) return const SizedBox(width: double.infinity);
+    final chips = <Widget>[];
+    for (final kind in WorkoutKind.values) {
+      final ofKind = sessions.where((s) => s.kind == kind);
+      if (ofKind.isEmpty) continue;
+      final totals = WorkoutTotals.of(ofKind);
+      final value = kind.isHold
+          ? '${formatSeconds(totals.holdSeconds)} hold'
+          : '${totals.reps} reps';
+      chips.add(
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: kind.color.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: kind.color.withValues(alpha: 0.4)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(kind.icon, size: 16, color: kind.color),
+              const SizedBox(width: 6),
+              Text(
+                '${kind.label} · $value',
+                style: TextStyle(
+                  color: AppColors.primaryText(context),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Today by exercise',
+            style: TextStyle(
+              color: AppColors.secondaryText(context),
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(spacing: 8, runSpacing: 8, children: chips),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecentActivity(
+    AsyncSnapshot<List<Map<String, dynamic>>> snapshot,
+  ) {
+    if (snapshot.hasError) {
+      return Container(
+        key: const ValueKey('recent-error'),
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.cardBorder(context), width: 1),
+        ),
+        child: Text(
+          'Could not load recent activity. Pull down to refresh.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: AppColors.secondaryText(context)),
+        ),
+      );
+    }
+
+    if (!snapshot.hasData &&
+        snapshot.connectionState == ConnectionState.waiting) {
+      return const SkeletonLoading(
+        key: ValueKey('recent-loading'),
+        label: 'Loading recent activity',
+        child: SkeletonRows(count: 3),
+      );
+    }
+
+    final sessions = (snapshot.data ?? [])
+        .take(3)
+        .map(WorkoutSessionSummary.fromMap)
+        .toList();
+
+    if (sessions.isEmpty) {
+      return Container(
+        key: const ValueKey('recent-empty'),
+        width: double.infinity,
+        padding: const EdgeInsets.all(32),
+        decoration: BoxDecoration(
+          color: AppColors.cardBackground(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.cardBorder(context), width: 1),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              Icons.fitness_center_rounded,
+              size: 48,
+              color: AppColors.secondaryText(context),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'No activity yet',
+              style: TextStyle(
+                color: AppColors.primaryText(context),
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Start your first workout session!',
+              style: TextStyle(
+                color: AppColors.secondaryText(context),
+                fontSize: 14,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      key: const ValueKey('recent-list'),
+      children: [
+        for (var i = 0; i < sessions.length; i++)
+          FadeSlideIn(
+            delay: AppMotion.staggerDelay(i),
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: i < sessions.length - 1 ? 12 : 0,
+              ),
+              child: _buildPremiumHistoryItem(
+                context,
+                date: sessions[i].timestamp == null
+                    ? '–'
+                    : '${sessions[i].timestamp!.day}',
+                month: sessions[i].timestamp == null
+                    ? ''
+                    : _getMonthName(sessions[i].timestamp!.month),
+                status: sessions[i].label,
+                value: sessions[i].resultText,
+                duration: sessions[i].durationText,
+                statusColor: sessions[i].color,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _buildCompactSummaryCard(
     BuildContext context, {
     required IconData icon,
-    required String value,
+    required num? value,
     required String label,
     required List<Color> gradient,
   }) {
@@ -690,15 +680,23 @@ class _HomeScreenState extends State<HomeScreen>
           const SizedBox(height: 12),
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: TextStyle(
-                color: AppColors.primaryText(context),
-                fontSize: 24,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -0.5,
-              ),
-            ),
+            child: value == null
+                ? Semantics(
+                    label: 'Loading $label',
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 4),
+                      child: SkeletonBlock(width: 40, height: 20),
+                    ),
+                  )
+                : AnimatedCount(
+                    value: value,
+                    style: TextStyle(
+                      color: AppColors.primaryText(context),
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
           ),
           const SizedBox(height: 4),
           Text(
@@ -779,6 +777,7 @@ class _HomeScreenState extends State<HomeScreen>
               children: [
                 Text(
                   status,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: AppColors.primaryText(context),
                     fontSize: 18,
