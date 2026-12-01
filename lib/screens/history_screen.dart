@@ -14,7 +14,6 @@ enum HistoryPeriod {
   const HistoryPeriod(this.label);
   final String label;
 }
-import '../utils/workout_session_utils.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, this.sessions});
@@ -591,7 +590,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
               color: color.withValues(alpha: 0.15),
-              color: color.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
             child: AnimatedSwitcher(
@@ -924,10 +922,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
           color: AppColors.green.withValues(alpha: 0.3),
           width: 1,
         ),
-        border: Border.all(
-          color: AppColors.green.withValues(alpha: 0.3),
-          width: 1,
-        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -938,7 +932,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   color: AppColors.green.withValues(alpha: 0.2),
-                  color: AppColors.green.withValues(alpha: 0.2),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(
@@ -948,12 +941,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
               const SizedBox(width: 12),
-              Text(
-                'Recommendations',
-                style: TextStyle(
-                  color: AppColors.primaryText(context),
-                  fontSize: 18,
-                  fontWeight: FontWeight.w900,
+              Expanded(
+                child: Text(
+                  'Recommendations',
+                  style: TextStyle(
+                    color: AppColors.primaryText(context),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
             ],

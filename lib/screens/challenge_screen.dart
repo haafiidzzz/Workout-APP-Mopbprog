@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-
 import '../services/app_database.dart';
-import '../services/challenge_service.dart';
 import '../utils/app_colors.dart';
 import '../utils/motion.dart';
 import '../utils/skeleton.dart';
@@ -13,17 +11,11 @@ class ChallengeScreen extends StatefulWidget {
   State<ChallengeScreen> createState() => _ChallengeScreenState();
 }
 
-class _ChallengeScreenState extends State<ChallengeScreen> {
-  String _selectedExercise = 'pushUp';
-  String _selectedPeriod = 'Weekly';
-  final _periods = const ['Daily', 'Weekly', 'Monthly', 'All Time'];
-  final _exercises = const {
-    'pushUp': 'Push-Up',
-    'pullUp': 'Pull-Up',
-    'sitUp': 'Sit-Up',
-    'squat': 'Squat',
-    'plank': 'Plank',
-  };
+class _ChallengeScreenState extends State<ChallengeScreen>
+    with SingleTickerProviderStateMixin {
+  TabController? _tabController;
+  String _selectedPeriod = 'All Time';
+  final List<String> _periods = ['Daily', 'Weekly', 'Monthly', 'All Time'];
   late Future<List<Map<String, dynamic>>> _leaderboardFuture;
 
   /// Result whose rows already played their entrance animation.
@@ -32,20 +24,21 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
   Future<List<Map<String, dynamic>>> _getLeaderboard() {
     final now = DateTime.now();
     DateTime? startDate;
+
     switch (_selectedPeriod) {
       case 'Daily':
         startDate = DateTime(now.year, now.month, now.day);
         break;
       case 'Weekly':
-        final monday = now.subtract(Duration(days: now.weekday - 1));
-        startDate = DateTime(monday.year, monday.month, monday.day);
+        startDate = now.subtract(Duration(days: now.weekday - 1));
+        startDate = DateTime(startDate.year, startDate.month, startDate.day);
         break;
       case 'Monthly':
         startDate = DateTime(now.year, now.month, 1);
         break;
       case 'All Time':
+      default:
         startDate = null;
-        break;
     }
 
     return AppDatabase.getLeaderboard(startDate);
@@ -182,7 +175,7 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
           context,
           rank: rank,
           name: userData['name'] ?? 'Unknown',
-          pushUps: userData['pushUps'] ?? 0,
+          pushUps: userData['value'] ?? 0,
           isCurrentUser: isCurrentUser,
         );
         final stagger =
@@ -347,65 +340,24 @@ class _ChallengeScreenState extends State<ChallengeScreen> {
                   },
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
-}
 
-class _ActiveChallengeCard extends StatelessWidget {
-  const _ActiveChallengeCard({
-    required this.challenge,
-    required this.progress,
-    required this.onStart,
-  });
-
-  final ChallengeDefinition challenge;
-  final int progress;
-  final VoidCallback onStart;
-
-  @override
-  Widget build(BuildContext context) {
-    final ratio = challenge.target == 0
-        ? 0.0
-        : (progress / challenge.target).clamp(0.0, 1.0);
-    final completed = progress >= challenge.target;
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFFFFA000).withValues(alpha: 0.25),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            completed ? '🏆 Challenge Complete' : '🔥 Active Challenge',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            challenge.title,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-            ),
+  Widget _buildChallengeInfo(String emoji, String title, String subtitle) {
+    return Column(
+      children: [
+        Text(emoji, style: const TextStyle(fontSize: 32)),
+        const SizedBox(height: 4),
+        Text(
+          title,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
           ),
         ),
         Text(
@@ -447,6 +399,7 @@ class _ActiveChallengeCard extends StatelessWidget {
     }
 
     return Container(
+      margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: isCurrentUser
@@ -462,9 +415,10 @@ class _ActiveChallengeCard extends StatelessWidget {
       ),
       child: Row(
         children: [
+          // Rank
           Container(
-            width: 48,
-            height: 48,
+            width: 50,
+            height: 50,
             decoration: BoxDecoration(
               color:
                   borderColor?.withValues(alpha: 0.2) ??
@@ -515,16 +469,47 @@ class _ActiveChallengeCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
+
+          // Name & You tag
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  challenge.title,
-                  style: TextStyle(
-                    color: AppColors.primaryText(context),
-                    fontWeight: FontWeight.w900,
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        style: TextStyle(
+                          color: AppColors.primaryText(context),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (isCurrentUser) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.green,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'YOU',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 4),
                 AnimatedCount(
@@ -532,142 +517,72 @@ class _ActiveChallengeCard extends StatelessWidget {
                   format: (value) => '$value push-ups',
                   style: TextStyle(
                     color: AppColors.secondaryText(context),
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 6,
-                    backgroundColor: AppColors.inputBackground(context),
-                    color: const Color(0xFFFFA000),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 10),
-          TextButton(
-            onPressed: completed ? null : onJoin,
-            child: Text(completed ? 'Done' : 'Start'),
-          ),
+
+          // Trophy icon for top 3
+          if (rank <= 3)
+            Icon(Icons.emoji_events_rounded, color: borderColor, size: 24),
         ],
       ),
     );
   }
-}
 
-class _LeaderboardRow extends StatelessWidget {
-  const _LeaderboardRow({
-    required this.rank,
-    required this.name,
-    required this.value,
-    required this.isCurrentUser,
-  });
-
-  final int rank;
-  final String name;
-  final String value;
-  final bool isCurrentUser;
-
-  @override
-  Widget build(BuildContext context) {
-    final medal = rank == 1
-        ? '🥇'
-        : rank == 2
-        ? '🥈'
-        : rank == 3
-        ? '🥉'
-        : '$rank';
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: isCurrentUser
-            ? AppColors.green.withValues(alpha: 0.1)
-            : AppColors.cardBackground(context),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isCurrentUser
-              ? AppColors.green
-              : AppColors.cardBorder(context),
-        ),
-      ),
-      child: Row(
+  Widget _buildEmptyState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          SizedBox(
-            width: 42,
-            child: Text(
-              medal,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppColors.primaryText(context),
-                fontWeight: FontWeight.w900,
-                fontSize: rank <= 3 ? 22 : 16,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          CircleAvatar(
-            radius: 20,
-            backgroundColor: AppColors.green,
-            child: Text(
-              name.isEmpty ? 'U' : name.trim().substring(0, 1).toUpperCase(),
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              name,
-              style: TextStyle(
-                color: AppColors.primaryText(context),
-                fontWeight: FontWeight.w800,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+          const Icon(Icons.emoji_events_outlined, size: 80, color: Colors.grey),
+          const SizedBox(height: 16),
           Text(
-            value,
+            'No participants yet',
             style: TextStyle(
               color: AppColors.primaryText(context),
-              fontWeight: FontWeight.w900,
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Be the first to join the challenge!',
+            style: TextStyle(
+              color: AppColors.secondaryText(context),
+              fontSize: 14,
             ),
           ),
         ],
       ),
     );
   }
-}
 
-class _EmptyChallengeMessage extends StatelessWidget {
-  const _EmptyChallengeMessage({required this.text});
+  String _getInitials(String name) {
+    if (name.isEmpty || name.trim().isEmpty) return 'U';
 
-  final String text;
+    List<String> names = name
+        .trim()
+        .split(' ')
+        .where((part) => part.isNotEmpty)
+        .toList();
 
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: AppColors.cardBackground(context),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.cardBorder(context)),
-      ),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: AppColors.secondaryText(context),
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
+    if (names.isEmpty) return 'U';
+
+    if (names.length == 1) {
+      String firstName = names[0];
+      if (firstName.length >= 2) {
+        return firstName.substring(0, 2).toUpperCase();
+      } else if (firstName.isNotEmpty) {
+        return '${firstName[0]}U'.toUpperCase();
+      } else {
+        return 'U';
+      }
+    }
+
+    return '${names[0][0]}${names[1][0]}'.toUpperCase();
   }
 }

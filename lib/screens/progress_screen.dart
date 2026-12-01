@@ -1,3 +1,4 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 
 import '../services/app_database.dart';
@@ -17,17 +18,13 @@ class ProgressScreen extends StatefulWidget {
 
 class _ProgressScreenState extends State<ProgressScreen> {
   String? _userId;
-  Stream<Map<String, dynamic>?>? _profileStream;
+  Stream<Map<String, dynamic>?>? _metricsStream;
   Stream<List<Map<String, dynamic>>>? _sessionsStream;
-  late DateTime _displayedMonth;
-  late DateTime _selectedDate;
+  Stream<List<Map<String, dynamic>>>? _weightLogsStream;
 
   @override
   void initState() {
     super.initState();
-    final today = DateUtils.dateOnly(DateTime.now());
-    _displayedMonth = DateTime(today.year, today.month);
-    _selectedDate = today;
     _userId = AppDatabase.currentUser?.id;
     if (_userId case final userId?) {
       _metricsStream = AppDatabase.watchBodyMetrics(userId);
@@ -39,10 +36,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
   @override
   Widget build(BuildContext context) {
     final userId = _userId;
-    final profileStream = _profileStream;
+    final metricsStream = _metricsStream;
     final sessionsStream = _sessionsStream;
+    final weightLogsStream = _weightLogsStream;
 
-    if (userId == null || profileStream == null || sessionsStream == null) {
+    if (userId == null ||
+        metricsStream == null ||
+        sessionsStream == null ||
+        weightLogsStream == null) {
       return Scaffold(
         backgroundColor: AppColors.background(context),
         body: Center(
@@ -199,16 +200,17 @@ class _ProgressScreenState extends State<ProgressScreen> {
     );
   }
 
-  Widget _buildWorkoutGoalCard(
+  Widget _buildBodyGoalCard(
     BuildContext context,
-    Map<String, dynamic> profile,
-    List<Map<String, dynamic>> sessions,
+    Map<String, dynamic> userData,
+    Stream<List<Map<String, dynamic>>> weightLogsStream,
   ) {
-    final savedTarget = _integer(profile['weeklyWorkoutGoal']);
-    final target = savedTarget >= 1 && savedTarget <= 7 ? savedTarget : 3;
-    final activeDays = _trainingDaysThisWeek(sessions);
-    final progress = (activeDays / target).clamp(0.0, 1.0).toDouble();
-    final complete = activeDays >= target;
+    final currentWeight = _number(userData['currentWeightKg']);
+    final heightCm = _number(userData['heightCm']);
+    final targetWeight = _number(userData['targetWeightKg']);
+    final startWeight = _number(userData['weightGoalStartKg']);
+    final hasMetrics =
+        currentWeight != null && heightCm != null && targetWeight != null;
 
     return _ProgressCard(
       child: Column(
@@ -216,11 +218,11 @@ class _ProgressScreenState extends State<ProgressScreen> {
         children: [
           Row(
             children: [
-              _iconBadge(Icons.track_changes_rounded, AppColors.green),
+              _iconBadge(Icons.monitor_weight_outlined, AppColors.blue),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Workout frequency goal',
+                  'Weight goal',
                   style: TextStyle(
                     color: AppColors.primaryText(context),
                     fontSize: 19,
@@ -552,7 +554,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
         }),
       ],
     );
-    controller.dispose();
   }
 
   Widget _buildRecentWorkouts(
@@ -858,15 +859,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
       ],
     );
   }
-
-  String _exerciseName(Object? exerciseType) => switch (exerciseType) {
-    'pushUp' => 'Push-up',
-    'pullUp' => 'Pull-up',
-    'sitUp' => 'Sit-up',
-    'squat' => 'Squat',
-    'plank' => 'Plank',
-    _ => 'Workout',
-  };
 
   Widget _iconBadge(IconData icon, Color color) {
     return Container(
