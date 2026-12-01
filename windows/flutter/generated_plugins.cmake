@@ -4,8 +4,9 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   app_links
-  flutter_tts
+  flutter_timezone
   permission_handler_windows
+  stts
   url_launcher_windows
 )
 

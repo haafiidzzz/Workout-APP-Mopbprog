@@ -163,9 +163,21 @@ It creates `profiles`, `workout_sessions`, `body_metrics`, and `weight_logs`,
 including RLS policies and the leaderboard functions. Profiles are visible to
 authenticated users for leaderboard display; sessions and body metrics are
 restricted to their owner.
-If the database was set up earlier, run the updated script again to add the
-extra workout types, session tracking columns, and the
-`record_workout_session` function that saves each session exactly once.
+The profile setup includes unique usernames, fitness-goal preferences, and a
+private `avatars` Storage bucket. Signed-in users can view avatars, while each
+user can only upload or change files in their own folder. If the database was
+set up earlier, run the updated script again to add these profile fields and
+Storage policies.
+
+Firebase accounts do not transfer their passwords to Supabase. Users must
+register and confirm a Supabase account with the same email before their
+Firebase workout data can be matched and imported. To migrate existing data,
+install `tools/requirements-migrate.txt`, set `FIREBASE_SERVICE_ACCOUNT`
+(local service-account JSON path), `FIREBASE_PROJECT_ID`, `SUPABASE_URL`, and
+`SUPABASE_SERVICE_ROLE_KEY` as local environment variables, then run
+`python tools/migrate_firebase_data.py` for a dry run. Add `--apply` to import.
+Never commit or share the Firebase service-account file or Supabase
+`service_role` key; neither is used by the mobile app.
 
 ---
 
@@ -218,18 +230,18 @@ dependencies:
   flutter:
     sdk: flutter
 
-  supabase_flutter: ^2.10.0
+  supabase_flutter: ^2.18.3
 
   # ML & Camera
-  camera: ^0.10.5+5
-  mediapipe_vision: ^0.5.0          # Google MediaPipe Tasks (pose)
-  permission_handler: ^12.0.1
+  camera: ^0.12.2
+  google_mlkit_pose_detection: ^1.0.3
+  permission_handler: ^13.0.2
 
   # Features
-  flutter_tts: ^4.0.2              # Text-to-speech
-  fl_chart: ^0.68.0                # Charts
+  flutter_tts: ^4.2.5              # Text-to-speech
+  fl_chart: ^1.3.1                 # Charts
   provider: ^6.1.1                 # State management
-  shared_preferences: ^2.2.2       # Local storage
+  shared_preferences: ^2.5.6       # Local storage
 ```
 
 ---

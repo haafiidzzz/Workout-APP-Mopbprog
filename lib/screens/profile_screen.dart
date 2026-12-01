@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 import '../services/app_database.dart';
 import '../services/notification_inbox.dart';
@@ -24,7 +26,10 @@ class _ProfileScreenState extends State<ProfileScreen>
     with SingleTickerProviderStateMixin {
   AnimationController? _rotateController;
   Map<String, dynamic>? _userData;
+  String? _avatarUrl;
   bool _isLoading = true;
+  bool _isAvatarUploading = false;
+  final ImagePicker _imagePicker = ImagePicker();
 
   final List<Color> avatarColors = [
     const Color(0xFFFF6B6B),
@@ -55,16 +60,21 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   String _getInitials(String name) {
-    List<String> names = name.trim().split(' ');
-    if (names.length == 1) {
-      return names[0].substring(0, math.min(2, names[0].length)).toUpperCase();
-    } else {
-      return (names[0][0] + names[1][0]).toUpperCase();
-    }
+    final names = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty);
+    if (names.isEmpty) return 'U';
+    final parts = names.toList();
+    return parts.length == 1
+        ? parts.first
+              .substring(0, math.min(2, parts.first.length))
+              .toUpperCase()
+        : '${parts[0][0]}${parts[1][0]}'.toUpperCase();
   }
 
   Color _getAvatarColor(String name) {
-    int index = name.codeUnitAt(0) % avatarColors.length;
+    final index = name.isEmpty ? 0 : name.codeUnitAt(0) % avatarColors.length;
     return avatarColors[index];
   }
 
@@ -79,6 +89,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           if (!mounted) return;
           setState(() {
             _userData = data;
+            _avatarUrl = avatarUrl;
             _isLoading = false;
           });
         } else {
@@ -86,10 +97,19 @@ class _ProfileScreenState extends State<ProfileScreen>
           final profile = await AppDatabase.loadProfile(user.id);
           if (!mounted) return;
           setState(() {
-            _userData = profile ?? {'name': 'User'};
+            _userData =
+                profile ??
+                {
+                  'name': 'User',
+                  'username': AppDatabase.defaultUsername(user.id),
+                  'fitnessGoal': 'maintain',
+                };
+            _avatarUrl = null;
             _isLoading = false;
           });
         }
+      } else if (mounted) {
+        setState(() => _isLoading = false);
       } else if (mounted) {
         setState(() => _isLoading = false);
       }
@@ -172,7 +192,13 @@ class _ProfileScreenState extends State<ProfileScreen>
     final user = AppDatabase.currentUser;
     final workoutPlan = user == null ? null : AppDatabase.workoutPlanFor(user);
     final userName =
-        _userData?['name'] ?? user?.userMetadata?['name'] ?? 'User';
+        (_userData?['name'] ?? user?.userMetadata?['name'] ?? 'User')
+            .toString()
+            .trim();
+    final username =
+        (_userData?['username'] ??
+                (user == null ? 'user' : AppDatabase.defaultUsername(user.id)))
+            .toString();
     final userInitials = _getInitials(userName);
     final avatarColor = _getAvatarColor(userName);
 
@@ -871,9 +897,18 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   // Dialogs dengan theme support
   void _showEditProfileDialog(BuildContext context) {
-    final nameController = TextEditingController(text: _userData?['name']);
+    final nameController = TextEditingController(
+      text: _userData?['name']?.toString() ?? '',
+    );
+    final user = AppDatabase.currentUser;
+    final usernameController = TextEditingController(
+      text:
+          _userData?['username']?.toString() ??
+          (user == null ? '' : AppDatabase.defaultUsername(user.id)),
+    );
+    var saving = false;
 
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.cardBackground(context),
@@ -983,117 +1018,222 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   void _showSetGoalsDialog(BuildContext context) {
-    final dailyController = TextEditingController(
-      text: '${_userData?['dailyGoal'] ?? 50}',
-    );
-    final weeklyController = TextEditingController(
-      text: '${_userData?['weeklyGoal'] ?? 300}',
-    );
+    var selectedGoal = _userData?['fitnessGoal'] as String? ?? 'maintain';
+    var weeklyWorkoutGoal =
+        (_userData?['weeklyWorkoutGoal'] as num?)?.toInt() ?? 3;
+    var saving = false;
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.cardBackground(context),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: AppColors.cardBorder(context), width: 1),
-        ),
-        title: Text(
-          'Set Goals',
-          style: TextStyle(
-            color: AppColors.primaryText(context),
-            fontWeight: FontWeight.w900,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.cardBackground(context),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+            side: BorderSide(color: AppColors.cardBorder(context), width: 1),
           ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: dailyController,
-              keyboardType: TextInputType.number,
-              style: TextStyle(color: AppColors.primaryText(context)),
-              decoration: InputDecoration(
-                labelText: 'Daily Goal (push ups)',
-                labelStyle: TextStyle(color: AppColors.secondaryText(context)),
-                filled: true,
-                fillColor: AppColors.inputBackground(context),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+          title: Text(
+            'Fitness Goal',
+            style: TextStyle(
+              color: AppColors.primaryText(context),
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'What are you working toward?',
+                    style: TextStyle(
+                      color: AppColors.secondaryText(context),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedGoal,
+                    decoration: InputDecoration(
+                      labelText: 'Main goal',
+                      filled: true,
+                      fillColor: AppColors.inputBackground(context),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'cut',
+                        child: Text('Cut - lose body fat'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'bulk',
+                        child: Text('Bulk - build muscle'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'maintain',
+                        child: Text('Maintain - stay consistent'),
+                      ),
+                    ],
+                    onChanged: saving
+                        ? null
+                        : (goal) {
+                            if (goal != null) {
+                              setDialogState(() => selectedGoal = goal);
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 18),
+                  DropdownButtonFormField<int>(
+                    initialValue: weeklyWorkoutGoal,
+                    decoration: InputDecoration(
+                      labelText: 'Workout days per week',
+                      filled: true,
+                      fillColor: AppColors.inputBackground(context),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    items: [
+                      for (var days = 1; days <= 7; days++)
+                        DropdownMenuItem(
+                          value: days,
+                          child: Text('$days days per week'),
+                        ),
+                    ],
+                    onChanged: saving
+                        ? null
+                        : (days) {
+                            if (days != null) {
+                              setDialogState(() => weeklyWorkoutGoal = days);
+                            }
+                          },
+                  ),
+                  const SizedBox(height: 16),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.green.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.green.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.lightbulb_outline_rounded,
+                          color: AppColors.green,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            fitnessGoalDescription(selectedGoal),
+                            style: TextStyle(
+                              color: AppColors.primaryText(context),
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'General training guidance only; adjust for your health and experience.',
+                    style: TextStyle(
+                      color: AppColors.tertiaryText(context),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(dialogContext),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: AppColors.secondaryText(context),
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: weeklyController,
-              keyboardType: TextInputType.number,
-              style: TextStyle(color: AppColors.primaryText(context)),
-              decoration: InputDecoration(
-                labelText: 'Weekly Goal (push ups)',
-                labelStyle: TextStyle(color: AppColors.secondaryText(context)),
-                filled: true,
-                fillColor: AppColors.inputBackground(context),
-                border: OutlineInputBorder(
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final user = AppDatabase.currentUser;
+                      if (user == null) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          const SnackBar(
+                            content: Text('Sign in to update your goal.'),
+                          ),
+                        );
+                        return;
+                      }
+
+                      setDialogState(() => saving = true);
+                      try {
+                        await AppDatabase.updateProfile(user.id, {
+                          'fitness_goal': selectedGoal,
+                          'weekly_workout_goal': weeklyWorkoutGoal,
+                        });
+                        await _loadUserData();
+                        if (!dialogContext.mounted) return;
+                        Navigator.pop(dialogContext);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Fitness goal updated.'),
+                          ),
+                        );
+                      } catch (error) {
+                        if (!dialogContext.mounted) return;
+                        setDialogState(() => saving = false);
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
+                          SnackBar(
+                            content: Text('Could not update goal: $error'),
+                          ),
+                        );
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.isDark(context)
+                    ? Colors.white
+                    : Colors.black,
+                foregroundColor: AppColors.isDark(context)
+                    ? Colors.black
+                    : Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
                 ),
               ),
+              child: saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text(
+                      'Save',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                color: AppColors.secondaryText(context),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final user = AppDatabase.currentUser;
-              if (user != null) {
-                await AppDatabase.updateProfile(user.id, {
-                  'daily_goal': int.parse(dailyController.text),
-                  'weekly_goal': int.parse(weeklyController.text),
-                });
-                await _loadUserData();
-                if (context.mounted) Navigator.pop(context);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: const Text('Goals updated successfully!'),
-                      backgroundColor: Colors.green[600],
-                      behavior: SnackBarBehavior.floating,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  );
-                }
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.isDark(context)
-                  ? Colors.white
-                  : Colors.black,
-              foregroundColor: AppColors.isDark(context)
-                  ? Colors.black
-                  : Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            child: const Text(
-              'Save',
-              style: TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -1127,21 +1267,36 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
             _buildStatRow(
               context,
-              'Daily Goal',
-              '${_userData?['dailyGoal'] ?? 50}',
+              'Fitness Goal',
+              fitnessGoalLabel(_userData?['fitnessGoal']),
             ),
             _buildStatRow(
               context,
-              'Weekly Goal',
-              '${_userData?['weeklyGoal'] ?? 300}',
-            ),
-            _buildStatRow(
-              context,
-              'Achievements',
-              '${_userData?['achievements'] ?? 0}',
+              'Workouts per Week',
+              '${(_userData?['weeklyWorkoutGoal'] as num?)?.toInt() ?? 3}',
             ),
             const SizedBox(height: 24),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showAchievements(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.cardBackground(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * 0.72,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: _buildAchievementsSection(sheetContext),
+          ),
         ),
       ),
     );
@@ -1348,6 +1503,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 decoration: BoxDecoration(
                   color: unlocked
                       ? const Color(0xFFFFD700).withValues(alpha: 0.1)
+                      ? const Color(0xFFFFD700).withValues(alpha: 0.1)
                       : AppColors.cardBackground(context),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
@@ -1475,6 +1631,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 decoration: BoxDecoration(
                   color: unlocked
+                      ? const Color(0xFFFFD700).withValues(alpha: 0.2)
                       ? const Color(0xFFFFD700).withValues(alpha: 0.2)
                       : AppColors.inputBackground(context),
                   borderRadius: BorderRadius.circular(12),

@@ -1,13 +1,46 @@
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   name text not null default 'User',
+  username text,
+  avatar_path text,
+  fitness_goal text not null default 'maintain',
   total_push_ups integer not null default 0 check (total_push_ups >= 0),
   total_pull_ups integer not null default 0 check (total_pull_ups >= 0),
   achievements integer not null default 0 check (achievements >= 0),
   daily_goal integer not null default 50 check (daily_goal > 0),
   weekly_goal integer not null default 300 check (weekly_goal > 0),
+  weekly_workout_goal integer not null default 3
+    check (weekly_workout_goal between 1 and 7),
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles
+  add column if not exists username text;
+alter table public.profiles
+  add column if not exists avatar_path text;
+alter table public.profiles
+  add column if not exists fitness_goal text not null default 'maintain';
+update public.profiles
+set username = 'user_' || substr(replace(id::text, '-', ''), 1, 12)
+where username is null or btrim(username) = '';
+alter table public.profiles
+  alter column username set not null;
+alter table public.profiles
+  drop constraint if exists profiles_username_format_check;
+alter table public.profiles
+  add constraint profiles_username_format_check
+  check (username = lower(username) and username ~ '^[a-z0-9._]{3,30}$');
+alter table public.profiles
+  drop constraint if exists profiles_fitness_goal_check;
+alter table public.profiles
+  add constraint profiles_fitness_goal_check
+  check (fitness_goal in ('cut', 'bulk', 'maintain'));
+create unique index if not exists profiles_username_unique_idx
+  on public.profiles (lower(username));
+
+alter table public.profiles
+  add column if not exists weekly_workout_goal integer not null default 3
+    check (weekly_workout_goal between 1 and 7);
 
 create table if not exists public.workout_sessions (
   id uuid primary key default gen_random_uuid(),
@@ -93,8 +126,50 @@ create policy "Users can update their own profile"
   with check ((select auth.uid()) = id);
 
 revoke update on public.profiles from authenticated;
-grant update (name, daily_goal, weekly_goal) on public.profiles to authenticated;
+grant update (
+  name, username, avatar_path, fitness_goal, daily_goal, weekly_goal,
+  weekly_workout_goal
+)
+  on public.profiles to authenticated;
 grant select, insert on public.profiles to authenticated;
+
+insert into storage.buckets (id, name, public)
+values ('avatars', 'avatars', false)
+on conflict (id) do update set public = false;
+
+drop policy if exists "Authenticated users can view profile avatars"
+  on storage.objects;
+create policy "Authenticated users can view profile avatars"
+  on storage.objects for select to authenticated
+  using (bucket_id = 'avatars');
+drop policy if exists "Users can upload their own profile avatars"
+  on storage.objects;
+create policy "Users can upload their own profile avatars"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
+drop policy if exists "Users can update their own profile avatars"
+  on storage.objects;
+create policy "Users can update their own profile avatars"
+  on storage.objects for update to authenticated
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  )
+  with check (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
+drop policy if exists "Users can delete their own profile avatars"
+  on storage.objects;
+create policy "Users can delete their own profile avatars"
+  on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'avatars'
+    and (storage.foldername(name))[1] = (select auth.uid())::text
+  );
 
 drop policy if exists "Users can manage their own workout sessions"
   on public.workout_sessions;
@@ -128,10 +203,11 @@ security definer
 set search_path = ''
 as $$
 begin
-  insert into public.profiles (id, name)
+  insert into public.profiles (id, name, username)
   values (
     new.id,
-    coalesce(nullif(new.raw_user_meta_data ->> 'name', ''), 'User')
+    coalesce(nullif(new.raw_user_meta_data ->> 'name', ''), 'User'),
+    'user_' || substr(replace(new.id::text, '-', ''), 1, 12)
   )
   on conflict (id) do nothing;
   return new;
@@ -288,7 +364,7 @@ stable
 security definer
 set search_path = ''
 as $$
-  select p.id, p.name,
+  select p.id, p.username,
     case
       when start_time is null then p.total_push_ups::bigint
       else coalesce(sum(s.push_ups), 0)::bigint
@@ -297,7 +373,7 @@ as $$
   left join public.workout_sessions s
     on s.user_id = p.id
     and ($1 is null or s.timestamp >= $1)
-  group by p.id, p.name, p.total_push_ups
+  group by p.id, p.username, p.total_push_ups
   having case
     when $1 is null then p.total_push_ups > 0
     else coalesce(sum(s.push_ups), 0) > 0
@@ -323,6 +399,54 @@ grant execute on function public.record_workout_session(
 ) to authenticated;
 revoke all on function public.increment_exercise_total(text) from public;
 grant execute on function public.increment_exercise_total(text) to authenticated;
+
+create or replace function public.get_exercise_leaderboard(
+  selected_start_time timestamptz default null,
+  selected_exercise_type text default 'pushUp'
+)
+returns table (user_id uuid, name text, value bigint)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.id,
+    p.username,
+    case selected_exercise_type
+      when 'pushUp' then
+        case when selected_start_time is null then p.total_push_ups::bigint
+        else coalesce(sum(s.push_ups), 0)::bigint end
+      when 'pullUp' then
+        coalesce(sum(s.pull_ups), 0)::bigint
+      when 'plank' then
+        coalesce(sum(s.hold_seconds), 0)::bigint
+      else
+        coalesce(sum(s.reps), 0)::bigint
+    end as value
+  from public.profiles p
+  left join public.workout_sessions s
+    on s.user_id = p.id
+    and s.exercise_type = selected_exercise_type
+    and (
+      selected_start_time is null
+      or s.timestamp >= selected_start_time
+    )
+  group by p.id, p.username, p.total_push_ups
+  having case selected_exercise_type
+    when 'pushUp' then
+      case when selected_start_time is null then p.total_push_ups > 0
+      else coalesce(sum(s.push_ups), 0) > 0 end
+    when 'pullUp' then coalesce(sum(s.pull_ups), 0) > 0
+    when 'plank' then coalesce(sum(s.hold_seconds), 0) > 0
+    else coalesce(sum(s.reps), 0) > 0
+  end
+  order by value desc
+  limit 100;
+$$;
+
+revoke all on function public.get_exercise_leaderboard(timestamptz, text) from public;
+grant execute on function public.get_exercise_leaderboard(timestamptz, text)
+  to authenticated;
 
 do $$
 begin

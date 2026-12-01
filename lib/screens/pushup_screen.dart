@@ -33,7 +33,9 @@ AnimatedSwitcherLayoutBuilder _inertSwitcherLayout({
 }
 
 class PushupScreen extends StatefulWidget {
-  const PushupScreen({super.key});
+  const PushupScreen({super.key, this.initialWorkout});
+
+  final WorkoutType? initialWorkout;
 
   @override
   State<PushupScreen> createState() => _PushupScreenState();

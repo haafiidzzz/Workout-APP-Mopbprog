@@ -219,6 +219,7 @@ class _LoginScreenState extends State<LoginScreen>
                     boxShadow: [
                       BoxShadow(
                         color: Colors.white.withValues(alpha: 0.3),
+                        color: Colors.white.withValues(alpha: 0.3),
                         blurRadius: 30,
                         spreadRadius: 5,
                       ),
