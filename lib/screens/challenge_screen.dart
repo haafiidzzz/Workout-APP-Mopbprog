@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../services/app_database.dart';
 import '../utils/app_colors.dart';
+import '../utils/motion.dart';
+import '../utils/skeleton.dart';
 
 class ChallengeScreen extends StatefulWidget {
   const ChallengeScreen({super.key});
@@ -15,6 +17,9 @@ class _ChallengeScreenState extends State<ChallengeScreen>
   String _selectedPeriod = 'All Time';
   final List<String> _periods = ['Daily', 'Weekly', 'Monthly', 'All Time'];
   late Future<List<Map<String, dynamic>>> _leaderboardFuture;
+
+  /// Result whose rows already played their entrance animation.
+  List<Map<String, dynamic>>? _staggeredUsers;
 
   Future<List<Map<String, dynamic>>> _getLeaderboard() {
     final now = DateTime.now();
@@ -52,6 +57,136 @@ class _ChallengeScreenState extends State<ChallengeScreen>
     super.dispose();
   }
 
+  Duration _duration(BuildContext context, Duration duration) =>
+      AppMotion.reduced(context) ? Duration.zero : duration;
+
+  Widget _buildPeriodSelector(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.cardBorder(context), width: 1),
+      ),
+      child: Row(
+        children: _periods.map((period) {
+          final isSelected = period == _selectedPeriod;
+          return Expanded(
+            child: PressableScale(
+              scale: 0.94,
+              child: GestureDetector(
+                onTap: () {
+                  setState(() {
+                    _selectedPeriod = period;
+                    _leaderboardFuture = _getLeaderboard();
+                  });
+                },
+                child: AnimatedContainer(
+                  duration: _duration(context, AppMotion.medium),
+                  curve: AppMotion.standard,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? const Color(0xFFFFD700)
+                        : const Color(0x00FFD700),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: AnimatedDefaultTextStyle(
+                    duration: _duration(context, AppMotion.medium),
+                    curve: AppMotion.standard,
+                    style: TextStyle(
+                      color: isSelected
+                          ? Colors.white
+                          : AppColors.secondaryText(context),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    child: Text(period, textAlign: TextAlign.center),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildLeaderboard(
+    BuildContext context,
+    AsyncSnapshot<List<Map<String, dynamic>>> snapshot,
+  ) {
+    if (snapshot.connectionState == ConnectionState.waiting) {
+      return ListView(
+        key: const ValueKey('leaderboard-loading'),
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        children: const [
+          SkeletonLoading(
+            label: 'Loading leaderboard',
+            child: SkeletonRows(count: 5),
+          ),
+        ],
+      );
+    }
+
+    if (snapshot.hasError) {
+      return Center(
+        key: ValueKey('leaderboard-error-$_selectedPeriod'),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'Could not load leaderboard: ${snapshot.error}',
+            style: TextStyle(color: AppColors.secondaryText(context)),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    final users = snapshot.data ?? [];
+    if (users.isEmpty) {
+      return KeyedSubtree(
+        key: ValueKey('leaderboard-empty-$_selectedPeriod'),
+        child: _buildEmptyState(),
+      );
+    }
+
+    // Rows built on the first frame of a result get a staggered entrance;
+    // rows built later while scrolling appear immediately.
+    if (!identical(_staggeredUsers, users)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _staggeredUsers = users;
+      });
+    }
+
+    final currentUserId = AppDatabase.currentUser?.id;
+    return ListView.builder(
+      key: ValueKey('leaderboard-list-$_selectedPeriod'),
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      physics: const BouncingScrollPhysics(),
+      itemCount: users.length,
+      itemBuilder: (context, index) {
+        final userData = users[index];
+        final userId = userData['userId'];
+        final rank = index + 1;
+        final isCurrentUser = userId == currentUserId;
+
+        final item = _buildLeaderboardItem(
+          context,
+          rank: rank,
+          name: userData['name'] ?? 'Unknown',
+          pushUps: userData['pushUps'] ?? 0,
+          isCurrentUser: isCurrentUser,
+        );
+        final stagger =
+            index <= AppMotion.maxStaggerIndex &&
+            !identical(_staggeredUsers, users);
+        if (!stagger) return item;
+        return FadeSlideIn(delay: AppMotion.staggerDelay(index), child: item);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -64,155 +199,124 @@ class _ChallengeScreenState extends State<ChallengeScreen>
               padding: const EdgeInsets.all(24.0),
               child: Column(
                 children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppColors.cardBackground(context),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: AppColors.cardBorder(context),
-                              width: 1,
+                  FadeSlideIn(
+                    delay: AppMotion.staggerDelay(0),
+                    child: Row(
+                      children: [
+                        PressableScale(
+                          scale: 0.9,
+                          child: IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AppColors.cardBackground(context),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: AppColors.cardBorder(context),
+                                  width: 1,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.arrow_back_ios_new_rounded,
+                                color: AppColors.primaryText(context),
+                                size: 20,
+                              ),
                             ),
                           ),
-                          child: Icon(
-                            Icons.arrow_back_ios_new_rounded,
+                        ),
+                        const SizedBox(width: 16),
+                        Text(
+                          'Challenge',
+                          style: TextStyle(
                             color: AppColors.primaryText(context),
-                            size: 20,
+                            fontSize: 28,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.5,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 16),
-                      Text(
-                        'Challenge',
-                        style: TextStyle(
-                          color: AppColors.primaryText(context),
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.5,
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
+                            ),
+                            shape: BoxShape.circle,
                           ),
-                          shape: BoxShape.circle,
+                          child: const Icon(
+                            Icons.emoji_events_rounded,
+                            color: Colors.white,
+                            size: 24,
+                          ),
                         ),
-                        child: const Icon(
-                          Icons.emoji_events_rounded,
-                          color: Colors.white,
-                          size: 24,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 24),
 
                   // Challenge Info Card
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
+                  FadeSlideIn(
+                    delay: AppMotion.staggerDelay(1),
+                    child: Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(24),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(
+                              0xFFFFD700,
+                            ).withValues(alpha: 0.3),
+                            blurRadius: 20,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
                       ),
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFFFFD700).withOpacity(0.3),
-                          blurRadius: 20,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      children: [
-                        const Text(
-                          '🏆 Push-Up Challenge 🏆',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
+                      child: Column(
+                        children: [
+                          const Text(
+                            '🏆 Push-Up Challenge 🏆',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Compete with others and climb the leaderboard!',
-                          style: TextStyle(
-                            color: Colors.white.withOpacity(0.9),
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+                          const SizedBox(height: 8),
+                          Text(
+                            'Compete with others and climb the leaderboard!',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.9),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            _buildChallengeInfo('🥇', 'Gold', '500+ pts'),
-                            _buildChallengeInfo('🥈', 'Silver', '300+ pts'),
-                            _buildChallengeInfo('🥉', 'Bronze', '100+ pts'),
-                          ],
-                        ),
-                      ],
+                          const SizedBox(height: 16),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceAround,
+                            children: [
+                              _buildChallengeInfo('🥇', 'Gold', '500+ pts'),
+                              _buildChallengeInfo('🥈', 'Silver', '300+ pts'),
+                              _buildChallengeInfo('🥉', 'Bronze', '100+ pts'),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 24),
 
                   // Period Selector
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: AppColors.cardBackground(context),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: AppColors.cardBorder(context),
-                        width: 1,
-                      ),
-                    ),
-                    child: Row(
-                      children: _periods.map((period) {
-                        final isSelected = period == _selectedPeriod;
-                        return Expanded(
-                          child: GestureDetector(
-                            onTap: () {
-                              setState(() {
-                                _selectedPeriod = period;
-                                _leaderboardFuture = _getLeaderboard();
-                              });
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? const Color(0xFFFFD700)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                period,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: isSelected
-                                      ? Colors.white
-                                      : AppColors.secondaryText(context),
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
+                  FadeSlideIn(
+                    delay: AppMotion.staggerDelay(2),
+                    child: _buildPeriodSelector(context),
                   ),
                 ],
               ),
@@ -220,58 +324,21 @@ class _ChallengeScreenState extends State<ChallengeScreen>
 
             // Leaderboard
             Expanded(
-              child: FutureBuilder<List<Map<String, dynamic>>>(
-                future: _leaderboardFuture,
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return Center(
-                      child: CircularProgressIndicator(
-                        color: AppColors.primaryText(context),
-                      ),
+              child: FadeSlideIn(
+                delay: AppMotion.staggerDelay(3),
+                child: FutureBuilder<List<Map<String, dynamic>>>(
+                  future: _leaderboardFuture,
+                  builder: (context, snapshot) {
+                    return AnimatedSwitcher(
+                      duration: _duration(context, AppMotion.medium),
+                      switchInCurve: AppMotion.enter,
+                      switchOutCurve: AppMotion.exit,
+                      transitionBuilder: AppMotion.fadeThrough,
+                      layoutBuilder: AppMotion.topLayout,
+                      child: _buildLeaderboard(context, snapshot),
                     );
-                  }
-
-                  if (snapshot.hasError) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          'Could not load leaderboard: ${snapshot.error}',
-                          style: TextStyle(
-                            color: AppColors.secondaryText(context),
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    );
-                  }
-
-                  final users = snapshot.data ?? [];
-                  if (users.isEmpty) {
-                    return _buildEmptyState();
-                  }
-
-                  final currentUserId = AppDatabase.currentUser?.id;
-                  return ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                    physics: const BouncingScrollPhysics(),
-                    itemCount: users.length,
-                    itemBuilder: (context, index) {
-                      final userData = users[index];
-                      final userId = userData['userId'];
-                      final rank = index + 1;
-                      final isCurrentUser = userId == currentUserId;
-
-                      return _buildLeaderboardItem(
-                        context,
-                        rank: rank,
-                        name: userData['name'] ?? 'Unknown',
-                        pushUps: userData['pushUps'] ?? 0,
-                        isCurrentUser: isCurrentUser,
-                      );
-                    },
-                  );
-                },
+                  },
+                ),
               ),
             ),
           ],
@@ -296,7 +363,7 @@ class _ChallengeScreenState extends State<ChallengeScreen>
         Text(
           subtitle,
           style: TextStyle(
-            color: Colors.white.withOpacity(0.8),
+            color: Colors.white.withValues(alpha: 0.8),
             fontSize: 11,
             fontWeight: FontWeight.w600,
           ),
@@ -319,15 +386,15 @@ class _ChallengeScreenState extends State<ChallengeScreen>
     // Top 3 special styling
     if (rank == 1) {
       borderColor = const Color(0xFFFFD700); // Gold
-      bgColor = const Color(0xFFFFD700).withOpacity(0.1);
+      bgColor = const Color(0xFFFFD700).withValues(alpha: 0.1);
       rankText = '🥇';
     } else if (rank == 2) {
       borderColor = const Color(0xFFC0C0C0); // Silver
-      bgColor = const Color(0xFFC0C0C0).withOpacity(0.1);
+      bgColor = const Color(0xFFC0C0C0).withValues(alpha: 0.1);
       rankText = '🥈';
     } else if (rank == 3) {
       borderColor = const Color(0xFFCD7F32); // Bronze
-      bgColor = const Color(0xFFCD7F32).withOpacity(0.1);
+      bgColor = const Color(0xFFCD7F32).withValues(alpha: 0.1);
       rankText = '🥉';
     }
 
@@ -336,7 +403,7 @@ class _ChallengeScreenState extends State<ChallengeScreen>
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: isCurrentUser
-            ? AppColors.green.withOpacity(0.1)
+            ? AppColors.green.withValues(alpha: 0.1)
             : (bgColor ?? AppColors.cardBackground(context)),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
@@ -354,7 +421,7 @@ class _ChallengeScreenState extends State<ChallengeScreen>
             height: 50,
             decoration: BoxDecoration(
               color:
-                  borderColor?.withOpacity(0.2) ??
+                  borderColor?.withValues(alpha: 0.2) ??
                   AppColors.inputBackground(context),
               borderRadius: BorderRadius.circular(12),
               border: borderColor != null
@@ -381,7 +448,7 @@ class _ChallengeScreenState extends State<ChallengeScreen>
               shape: BoxShape.circle,
               gradient: borderColor != null
                   ? LinearGradient(
-                      colors: [borderColor, borderColor.withOpacity(0.6)],
+                      colors: [borderColor, borderColor.withValues(alpha: 0.6)],
                     )
                   : null,
               border: borderColor == null
@@ -445,8 +512,9 @@ class _ChallengeScreenState extends State<ChallengeScreen>
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  '$pushUps push-ups',
+                AnimatedCount(
+                  value: pushUps,
+                  format: (value) => '$value push-ups',
                   style: TextStyle(
                     color: AppColors.secondaryText(context),
                     fontSize: 13,

@@ -3,6 +3,11 @@ import 'package:flutter/material.dart';
 
 import '../services/app_database.dart';
 import '../utils/app_colors.dart';
+import '../utils/motion.dart';
+import '../utils/skeleton.dart';
+import '../utils/workout_session_summary.dart';
+import 'bmi_calculator_screen.dart';
+import 'progress_activity.dart';
 
 class ProgressScreen extends StatefulWidget {
   const ProgressScreen({super.key});
@@ -23,7 +28,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
     _userId = AppDatabase.currentUser?.id;
     if (_userId case final userId?) {
       _metricsStream = AppDatabase.watchBodyMetrics(userId);
-      _sessionsStream = AppDatabase.watchSessions(userId, limit: 100);
+      _sessionsStream = AppDatabase.watchSessions(userId);
       _weightLogsStream = AppDatabase.watchWeightLogs(userId);
     }
   }
@@ -56,62 +61,140 @@ class _ProgressScreenState extends State<ProgressScreen> {
         child: StreamBuilder<Map<String, dynamic>?>(
           stream: metricsStream,
           builder: (context, metricsSnapshot) {
+            final Widget child;
             if (metricsSnapshot.hasError) {
-              return _buildError(
+              child = _buildError(
                 context,
                 'Could not load your body stats: ${metricsSnapshot.error}',
+                key: const ValueKey('metrics-error'),
+              );
+            } else if (metricsSnapshot.connectionState ==
+                ConnectionState.waiting) {
+              child = _buildLoading();
+            } else {
+              final metrics = metricsSnapshot.data ?? {};
+              child = StreamBuilder<List<Map<String, dynamic>>>(
+                key: const ValueKey('metrics-content'),
+                stream: sessionsStream,
+                builder: (context, sessionsSnapshot) {
+                  final Widget content;
+                  if (sessionsSnapshot.hasError) {
+                    content = _buildError(
+                      context,
+                      'Could not load workout sessions: ${sessionsSnapshot.error}',
+                      key: const ValueKey('sessions-error'),
+                    );
+                  } else if (sessionsSnapshot.connectionState ==
+                      ConnectionState.waiting) {
+                    content = _buildLoading();
+                  } else {
+                    final sessions = sessionsSnapshot.data ?? [];
+                    content = _buildContent(
+                      context,
+                      metrics,
+                      sessions,
+                      weightLogsStream,
+                    );
+                  }
+                  return _stateSwitcher(context, content);
+                },
               );
             }
-            if (metricsSnapshot.connectionState == ConnectionState.waiting) {
-              return _buildLoading(context);
-            }
+            return _stateSwitcher(context, child);
+          },
+        ),
+      ),
+    );
+  }
 
-            final metrics = metricsSnapshot.data ?? {};
-            return StreamBuilder<List<Map<String, dynamic>>>(
-              stream: sessionsStream,
-              builder: (context, sessionsSnapshot) {
-                if (sessionsSnapshot.hasError) {
-                  return _buildError(
-                    context,
-                    'Could not load workout sessions: ${sessionsSnapshot.error}',
+  Widget _stateSwitcher(BuildContext context, Widget child) {
+    return AnimatedSwitcher(
+      duration: AppMotion.reduced(context) ? Duration.zero : AppMotion.medium,
+      switchInCurve: AppMotion.enter,
+      switchOutCurve: AppMotion.exit,
+      transitionBuilder: AppMotion.fadeThrough,
+      layoutBuilder: AppMotion.topLayout,
+      child: child,
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    Map<String, dynamic> metrics,
+    List<Map<String, dynamic>> sessions,
+    Stream<List<Map<String, dynamic>>> weightLogsStream,
+  ) {
+    // A Column (instead of a lazy ListView) keeps every section mounted, so
+    // the one-shot entrance animations do not replay while scrolling.
+    return SingleChildScrollView(
+      key: const ValueKey('sessions-content'),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 120),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FadeSlideIn(
+            child: ProgressActivity(
+              sessions: sessions.map(WorkoutSessionSummary.fromMap).toList(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _buildBmiLink(context, metrics),
+          const SizedBox(height: 16),
+          FadeSlideIn(
+            delay: AppMotion.staggerDelay(1),
+            child: _buildBodyGoalCard(context, metrics, weightLogsStream),
+          ),
+          const SizedBox(height: 16),
+          FadeSlideIn(
+            delay: AppMotion.staggerDelay(2),
+            child: _buildRecentWorkouts(context, sessions),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBmiLink(BuildContext context, Map<String, dynamic> metrics) {
+    return Material(
+      color: AppColors.cardBackground(context),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: AppColors.cardBorder(context)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+        leading: _iconBadge(Icons.monitor_weight_outlined, AppColors.green),
+        title: const Text(
+          'BMI Calculator',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        subtitle: const Text('Calculate with your height and weight'),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => BmiCalculatorScreen(
+              initialWeight: _number(metrics['currentWeightKg']),
+              initialHeight: _number(metrics['heightCm']),
+              onSave: (weight, height) async {
+                final target = _number(metrics['targetWeightKg']);
+                if (target == null) {
+                  return _showBodyMetricsDialog(
+                    metrics,
+                    initialWeight: weight,
+                    initialHeight: height,
                   );
                 }
-                if (sessionsSnapshot.connectionState ==
-                    ConnectionState.waiting) {
-                  return _buildLoading(context);
-                }
-
-                final sessions = sessionsSnapshot.data ?? [];
-                return ListView(
-                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 120),
-                  children: [
-                    Text(
-                      'Your Progress',
-                      style: TextStyle(
-                        color: AppColors.primaryText(context),
-                        fontSize: 30,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Track your workouts and body-weight goal.',
-                      style: TextStyle(
-                        color: AppColors.secondaryText(context),
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    _buildBodyGoalCard(context, metrics, weightLogsStream),
-                    const SizedBox(height: 20),
-                    _buildWorkoutProgress(context, sessions),
-                    const SizedBox(height: 20),
-                    _buildRecentWorkouts(context, sessions),
-                  ],
+                await _saveBodyMetrics(
+                  metrics,
+                  weight: weight,
+                  height: height,
+                  target: target,
                 );
+                return true;
               },
-            );
-          },
+            ),
+          ),
         ),
       ),
     );
@@ -147,61 +230,113 @@ class _ProgressScreenState extends State<ProgressScreen> {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: hasMetrics ? 'Update body stats' : 'Set body stats',
-                onPressed: () => _showBodyMetricsDialog(userData),
-                icon: Icon(
-                  hasMetrics ? Icons.edit_outlined : Icons.add_circle_outline,
-                  color: AppColors.green,
+              PressableScale(
+                child: IconButton(
+                  tooltip: hasMetrics ? 'Update body stats' : 'Set body stats',
+                  onPressed: () => _showBodyMetricsDialog(userData),
+                  icon: AnimatedSwitcher(
+                    duration: AppMotion.reduced(context)
+                        ? Duration.zero
+                        : AppMotion.fast,
+                    child: Icon(
+                      hasMetrics
+                          ? Icons.edit_outlined
+                          : Icons.add_circle_outline,
+                      key: ValueKey(hasMetrics),
+                      color: AppColors.green,
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          if (!hasMetrics)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Add your weight, height, and target weight to start tracking.',
-                  style: TextStyle(
-                    color: AppColors.secondaryText(context),
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                _primaryButton(
-                  'Set up weight goal',
-                  () => _showBodyMetricsDialog(userData),
-                ),
-              ],
-            )
-          else ...[
-            _buildWeightSummary(
+          AnimatedSize(
+            duration: AppMotion.reduced(context)
+                ? Duration.zero
+                : AppMotion.medium,
+            curve: AppMotion.standard,
+            alignment: Alignment.topCenter,
+            child: _stateSwitcher(
               context,
-              currentWeight,
-              heightCm,
-              targetWeight,
-              startWeight ?? currentWeight,
+              !hasMetrics
+                  ? Column(
+                      key: const ValueKey('metrics-empty'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Add your weight, height, and target weight to start tracking.',
+                          style: TextStyle(
+                            color: AppColors.secondaryText(context),
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        _primaryButton(
+                          'Set up weight goal',
+                          () => _showBodyMetricsDialog(userData),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      key: const ValueKey('metrics-summary'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildWeightSummary(
+                          context,
+                          currentWeight,
+                          heightCm,
+                          targetWeight,
+                          startWeight ?? currentWeight,
+                        ),
+                        const SizedBox(height: 16),
+                        StreamBuilder<List<Map<String, dynamic>>>(
+                          stream: weightLogsStream,
+                          builder: (context, snapshot) {
+                            final Widget child;
+                            if (snapshot.hasError) {
+                              child = Text(
+                                'Could not load weight history: ${snapshot.error}',
+                                key: const ValueKey('logs-error'),
+                                style: const TextStyle(color: AppColors.red),
+                              );
+                            } else if (snapshot.connectionState ==
+                                ConnectionState.waiting) {
+                              child = const SkeletonLoading(
+                                key: ValueKey('logs-loading'),
+                                label: 'Loading weight history',
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SkeletonBlock(width: 116, height: 16),
+                                    SizedBox(height: 12),
+                                    SkeletonChart(),
+                                  ],
+                                ),
+                              );
+                            } else {
+                              final logs = snapshot.data ?? [];
+                              child = KeyedSubtree(
+                                key: ValueKey(
+                                  logs.isEmpty ? 'logs-empty' : 'logs-content',
+                                ),
+                                child: _buildWeightHistory(context, logs),
+                              );
+                            }
+                            return AnimatedSize(
+                              duration: AppMotion.reduced(context)
+                                  ? Duration.zero
+                                  : AppMotion.medium,
+                              curve: AppMotion.standard,
+                              alignment: Alignment.topCenter,
+                              child: _stateSwitcher(context, child),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
             ),
-            const SizedBox(height: 16),
-            StreamBuilder<List<Map<String, dynamic>>>(
-              stream: weightLogsStream,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Text(
-                    'Could not load weight history: ${snapshot.error}',
-                    style: const TextStyle(color: AppColors.red),
-                  );
-                }
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const LinearProgressIndicator(color: AppColors.green);
-                }
-                final logs = snapshot.data ?? [];
-                return _buildWeightHistory(context, logs);
-              },
-            ),
-          ],
+          ),
         ],
       ),
     );
@@ -219,7 +354,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
     final progress = totalToLose > 0
         ? (lost / totalToLose).clamp(0.0, 1.0).toDouble()
         : 0.0;
-    final bmi = currentWeight / ((heightCm / 100) * (heightCm / 100));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -231,80 +365,76 @@ class _ProgressScreenState extends State<ProgressScreen> {
               child: _metricValue(
                 context,
                 'Current',
-                '${currentWeight.toStringAsFixed(1)} kg',
+                currentWeight,
+                (value) => '${value.toStringAsFixed(1)} kg',
               ),
             ),
             Expanded(
               child: _metricValue(
                 context,
                 'Target',
-                '${targetWeight.toStringAsFixed(1)} kg',
+                targetWeight,
+                (value) => '${value.toStringAsFixed(1)} kg',
               ),
             ),
             Expanded(
               child: _metricValue(
                 context,
                 'Height',
-                '${heightCm.toStringAsFixed(0)} cm',
+                heightCm,
+                (value) => '${value.toStringAsFixed(0)} cm',
               ),
             ),
           ],
         ),
         const SizedBox(height: 20),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 12,
-            backgroundColor: AppColors.cardBorder(context),
-            color: AppColors.green,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          totalToLose > 0
-              ? '${(progress * 100).round()}% toward goal · ${(currentWeight - targetWeight).clamp(0, double.infinity).toStringAsFixed(1)} kg to go'
-              : 'Your target should be lower than your starting weight to track weight loss.',
-          style: TextStyle(
-            color: AppColors.secondaryText(context),
-            fontSize: 13,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: AppColors.inputBackground(context),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.insights_rounded, color: AppColors.blue),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Estimated BMI: ${bmi.toStringAsFixed(1)} · informational only',
-                  style: TextStyle(
-                    color: AppColors.primaryText(context),
-                    fontWeight: FontWeight.w600,
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: progress),
+          duration: AppMotion.reduced(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 900),
+          curve: AppMotion.enter,
+          builder: (context, animatedProgress, _) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: LinearProgressIndicator(
+                    value: animatedProgress,
+                    minHeight: 12,
+                    backgroundColor: AppColors.cardBorder(context),
+                    color: AppColors.green,
                   ),
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(height: 8),
+                Text(
+                  totalToLose > 0
+                      ? '${(animatedProgress * 100).round()}% toward goal · ${(currentWeight - targetWeight).clamp(0, double.infinity).toStringAsFixed(1)} kg to go'
+                      : 'Your target should be lower than your starting weight to track weight loss.',
+                  style: TextStyle(
+                    color: AppColors.secondaryText(context),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => _showBodyMetricsDialog({
-              'currentWeightKg': currentWeight,
-              'heightCm': heightCm,
-              'targetWeightKg': targetWeight,
-              'weightGoalStartKg': startWeight,
-            }),
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Log current weight'),
+          child: PressableScale(
+            child: TextButton.icon(
+              onPressed: () => _showBodyMetricsDialog({
+                'currentWeightKg': currentWeight,
+                'heightCm': heightCm,
+                'targetWeightKg': targetWeight,
+                'weightGoalStartKg': startWeight,
+              }),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Log current weight'),
+            ),
           ),
         ),
       ],
@@ -385,112 +515,44 @@ class _ProgressScreenState extends State<ProgressScreen> {
           ),
         ],
         const SizedBox(height: 8),
-        ...logs.take(3).map((log) {
-          final data = log;
+        ...logs.take(3).toList().asMap().entries.map((entry) {
+          final data = entry.value;
           final weight = _number(data['weightKg']);
           final timestamp = parseDatabaseDate(data['timestamp']);
           if (weight == null) return const SizedBox.shrink();
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                const Icon(Icons.circle, size: 8, color: AppColors.green),
-                const SizedBox(width: 8),
-                Text(
-                  '${weight.toStringAsFixed(1)} kg',
-                  style: TextStyle(
-                    color: AppColors.primaryText(context),
-                    fontWeight: FontWeight.w700,
+          return FadeSlideIn(
+            // Keyed by log id so a newly logged weight slides in on top while
+            // existing rows keep their state.
+            key: ValueKey(data['id'] ?? 'log-${entry.key}'),
+            delay: AppMotion.staggerDelay(entry.key),
+            offsetY: 8,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  const Icon(Icons.circle, size: 8, color: AppColors.green),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${weight.toStringAsFixed(1)} kg',
+                    style: TextStyle(
+                      color: AppColors.primaryText(context),
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                const Spacer(),
-                Text(
-                  timestamp == null ? 'Just now' : _formatDate(timestamp),
-                  style: TextStyle(
-                    color: AppColors.secondaryText(context),
-                    fontSize: 12,
+                  const Spacer(),
+                  Text(
+                    timestamp == null ? 'Just now' : _formatDate(timestamp),
+                    style: TextStyle(
+                      color: AppColors.secondaryText(context),
+                      fontSize: 12,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           );
         }),
       ],
-    );
-  }
-
-  Widget _buildWorkoutProgress(
-    BuildContext context,
-    List<Map<String, dynamic>> sessions,
-  ) {
-    final now = DateTime.now();
-    final dayStart = DateTime(now.year, now.month, now.day);
-    final weekStart = dayStart.subtract(const Duration(days: 6));
-    var todayReps = 0;
-    var todaySessions = 0;
-    var weekReps = 0;
-    var weekSessions = 0;
-
-    for (final session in sessions) {
-      final data = session;
-      final timestamp = parseDatabaseDate(data['timestamp']);
-      if (timestamp == null) continue;
-
-      final reps = _sessionReps(data);
-      if (!timestamp.isBefore(dayStart)) {
-        todayReps += reps;
-        todaySessions++;
-      }
-      if (!timestamp.isBefore(weekStart)) {
-        weekReps += reps;
-        weekSessions++;
-      }
-    }
-
-    return _ProgressCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _iconBadge(Icons.fitness_center_rounded, AppColors.green),
-              const SizedBox(width: 12),
-              Text(
-                'Workout activity',
-                style: TextStyle(
-                  color: AppColors.primaryText(context),
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              Expanded(
-                child: _activityStat(
-                  context,
-                  'Today',
-                  '$todayReps reps',
-                  '$todaySessions sessions',
-                  Icons.today_rounded,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _activityStat(
-                  context,
-                  'Last 7 days',
-                  '$weekReps reps',
-                  '$weekSessions sessions',
-                  Icons.date_range_rounded,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 
@@ -499,91 +561,93 @@ class _ProgressScreenState extends State<ProgressScreen> {
     List<Map<String, dynamic>> sessions,
   ) {
     return _ProgressCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Recent workouts',
-            style: TextStyle(
-              color: AppColors.primaryText(context),
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (sessions.isEmpty)
+      child: AnimatedSize(
+        duration: AppMotion.reduced(context) ? Duration.zero : AppMotion.medium,
+        curve: AppMotion.standard,
+        alignment: Alignment.topCenter,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
-              'No workout logged yet. Start a session to see your progress.',
-              style: TextStyle(color: AppColors.secondaryText(context)),
-            )
-          else
-            ...sessions.take(5).map((session) {
-              final data = session;
-              final pushUps = _integer(data['pushUps']);
-              final pullUps = _integer(data['pullUps']);
-              final exercise = switch (data['exerciseType']) {
-                'pushUp' => 'Push-up',
-                'pullUp' => 'Pull-up',
-                'sitUp' => 'Sit Up',
-                'squat' => 'Squat',
-                'plank' => 'Plank',
-                _ => 'Workout',
-              };
-              final reps = _sessionReps(data);
-              final holdSeconds = _integer(data['holdSeconds']);
-              final timestamp = parseDatabaseDate(data['timestamp']);
-              return ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: _iconBadge(
-                  data['exerciseType'] == 'plank'
-                      ? Icons.timer_outlined
-                      : Icons.fitness_center_rounded,
-                  AppColors.blue,
-                ),
-                title: Text(
-                  exercise,
-                  style: TextStyle(
-                    color: AppColors.primaryText(context),
-                    fontWeight: FontWeight.w700,
+              'Recent workouts',
+              style: TextStyle(
+                color: AppColors.primaryText(context),
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (sessions.isEmpty)
+              Text(
+                'No workout logged yet. Start a session to see your progress.',
+                style: TextStyle(color: AppColors.secondaryText(context)),
+              )
+            else
+              ...sessions.take(5).toList().asMap().entries.map((entry) {
+                final summary = WorkoutSessionSummary.fromMap(entry.value);
+                final timestamp = summary.timestamp;
+                return FadeSlideIn(
+                  // Keyed by session id so a newly saved workout slides in while
+                  // the existing rows keep their state.
+                  key: ValueKey(entry.value['id'] ?? 'session-${entry.key}'),
+                  delay: AppMotion.staggerDelay(entry.key),
+                  offsetY: 10,
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: _iconBadge(summary.icon, summary.color),
+                    title: Text(
+                      summary.label,
+                      style: TextStyle(
+                        color: AppColors.primaryText(context),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      timestamp == null
+                          ? 'Date unavailable'
+                          : _formatDate(timestamp),
+                      style: TextStyle(color: AppColors.secondaryText(context)),
+                    ),
+                    trailing: Text(
+                      summary.resultText,
+                      style: const TextStyle(
+                        color: AppColors.green,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
-                ),
-                subtitle: Text(
-                  timestamp == null
-                      ? 'Date unavailable'
-                      : _formatDate(timestamp),
-                  style: TextStyle(color: AppColors.secondaryText(context)),
-                ),
-                trailing: Text(
-                  data['exerciseType'] == 'plank'
-                      ? '$holdSeconds sec hold'
-                      : (data['exerciseType'] == null && pullUps > 0
-                            ? '$pushUps push-ups · $pullUps pull-ups'
-                            : '$reps reps'),
-                  style: const TextStyle(
-                    color: AppColors.green,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              );
-            }),
-        ],
+                );
+              }),
+          ],
+        ),
       ),
     );
   }
 
-  Future<void> _showBodyMetricsDialog(Map<String, dynamic> userData) async {
+  Future<bool> _showBodyMetricsDialog(
+    Map<String, dynamic> userData, {
+    double? initialWeight,
+    double? initialHeight,
+  }) async {
     final weightController = TextEditingController(
-      text: _number(userData['currentWeightKg'])?.toStringAsFixed(1) ?? '',
+      text:
+          (initialWeight ?? _number(userData['currentWeightKg']))
+              ?.toStringAsFixed(1) ??
+          '',
     );
     final heightController = TextEditingController(
-      text: _number(userData['heightCm'])?.toStringAsFixed(0) ?? '',
+      text:
+          initialHeight?.toString() ??
+          _number(userData['heightCm'])?.toStringAsFixed(0) ??
+          '',
     );
     final targetController = TextEditingController(
       text: _number(userData['targetWeightKg'])?.toStringAsFixed(1) ?? '',
     );
     final formKey = GlobalKey<FormState>();
 
-    await showDialog<void>(
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialog = DialogRoute<bool>(
       context: context,
       builder: (dialogContext) {
         var saving = false;
@@ -679,11 +743,11 @@ class _ProgressScreenState extends State<ProgressScreen> {
                             target: target,
                           );
                           if (dialogContext.mounted) {
-                            Navigator.pop(dialogContext);
+                            Navigator.pop(dialogContext, true);
                           }
                         } catch (error) {
-                          setDialogState(() => saving = false);
                           if (dialogContext.mounted) {
+                            setDialogState(() => saving = false);
                             ScaffoldMessenger.of(dialogContext).showSnackBar(
                               SnackBar(
                                 content: Text(
@@ -702,9 +766,12 @@ class _ProgressScreenState extends State<ProgressScreen> {
       },
     );
 
+    final saved = await navigator.push(dialog);
+    await dialog.completed;
     weightController.dispose();
     heightController.dispose();
     targetController.dispose();
+    return saved == true;
   }
 
   Future<void> _saveBodyMetrics(
@@ -758,54 +825,12 @@ class _ProgressScreenState extends State<ProgressScreen> {
     );
   }
 
-  Widget _activityStat(
+  Widget _metricValue(
     BuildContext context,
-    String title,
-    String reps,
-    String sessions,
-    IconData icon,
+    String label,
+    double value,
+    String Function(double value) format,
   ) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.inputBackground(context),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: AppColors.green),
-          const SizedBox(height: 10),
-          Text(
-            title,
-            style: TextStyle(
-              color: AppColors.secondaryText(context),
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            reps,
-            style: TextStyle(
-              color: AppColors.primaryText(context),
-              fontSize: 18,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          Text(
-            sessions,
-            style: TextStyle(
-              color: AppColors.secondaryText(context),
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricValue(BuildContext context, String label, String value) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -817,12 +842,18 @@ class _ProgressScreenState extends State<ProgressScreen> {
           ),
         ),
         const SizedBox(height: 4),
-        Text(
-          value,
-          style: TextStyle(
-            color: AppColors.primaryText(context),
-            fontWeight: FontWeight.w800,
-            fontSize: 15,
+        // Tweens the decimal value; the settled text matches [format] exactly.
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: value),
+          duration: AppMotion.reduced(context) ? Duration.zero : AppMotion.slow,
+          curve: AppMotion.enter,
+          builder: (context, animated, _) => Text(
+            format(animated),
+            style: TextStyle(
+              color: AppColors.primaryText(context),
+              fontWeight: FontWeight.w800,
+              fontSize: 15,
+            ),
           ),
         ),
       ],
@@ -841,27 +872,62 @@ class _ProgressScreenState extends State<ProgressScreen> {
   }
 
   Widget _primaryButton(String label, VoidCallback onPressed) {
-    return SizedBox(
-      width: double.infinity,
-      child: ElevatedButton(
-        onPressed: onPressed,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.green,
-          foregroundColor: Colors.white,
+    return PressableScale(
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton(
+          onPressed: onPressed,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.green,
+            foregroundColor: Colors.white,
+          ),
+          child: Text(label),
         ),
-        child: Text(label),
       ),
     );
   }
 
-  Widget _buildLoading(BuildContext context) {
-    return Center(
-      child: CircularProgressIndicator(color: AppColors.primaryText(context)),
+  Widget _buildLoading() {
+    return SkeletonLoading(
+      key: const ValueKey('progress-loading'),
+      label: 'Loading your progress',
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 120),
+        children: const [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SkeletonBlock(width: 184, height: 34),
+          ),
+          SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SkeletonBlock(width: 232, height: 18),
+          ),
+          SizedBox(height: 24),
+          SkeletonCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonBlock(width: 132, height: 22),
+                SizedBox(height: 16),
+                SkeletonStats(count: 3),
+                SizedBox(height: 16),
+                SkeletonBlock(height: 10),
+              ],
+            ),
+          ),
+          SizedBox(height: 20),
+          SkeletonCard(child: SkeletonChart()),
+          SizedBox(height: 20),
+          SkeletonRows(count: 2),
+        ],
+      ),
     );
   }
 
-  Widget _buildError(BuildContext context, String message) {
+  Widget _buildError(BuildContext context, String message, {Key? key}) {
     return Center(
+      key: key,
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Text(
@@ -872,15 +938,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
       ),
     );
   }
-
-  int _sessionReps(Map<String, dynamic> data) {
-    final reps = _integer(data['reps']);
-    return reps > 0
-        ? reps
-        : _integer(data['pushUps']) + _integer(data['pullUps']);
-  }
-
-  int _integer(Object? value) => value is num ? value.toInt() : 0;
 
   double? _number(Object? value) => value is num ? value.toDouble() : null;
 

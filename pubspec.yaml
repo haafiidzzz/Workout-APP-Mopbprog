@@ -40,17 +40,20 @@ dependencies:
   cupertino_icons: ^1.0.8
 
   camera: ^0.10.5+5
-  google_mlkit_pose_detection: ^0.12.0
+  # Google's official MediaPipe Tasks (Pose Landmarker) for on-device pose
+  # tracking with 33 landmarks plus 3D world coordinates.
+  mediapipe_vision: ^0.5.0
   permission_handler: ^12.0.1
   flutter_tts: ^4.0.2
   fl_chart: ^0.68.0
 
   provider: ^6.1.1
   shared_preferences: ^2.2.2
-  pushupcount: ^0.0.6
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to
@@ -76,6 +79,17 @@ flutter:
   assets:
     - assets/
     - assets/logopushup.jpg
+    - assets/models/
+    - assets/exapp/media/
+    - assets/notifications/
+
+  fonts:
+    - family: PushXInter
+      fonts:
+        - asset: assets/notifications/inter.ttf
+    - family: PushXBricolage
+      fonts:
+        - asset: assets/notifications/bricolage-grotesque.ttf
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
@@ -110,3 +124,9 @@ flutter_launcher_icons:
   image_path: "assets/logopushup.jpg"
   adaptive_icon_background: "#FFFFFF"
   adaptive_icon_foreground: "assets/logopushup.jpg"
+
+# MediaPipe build hook: bundle only the Pose Landmarker runtime.
+hooks:
+  user_defines:
+    mediapipe_vision:
+      tasks: [pose_landmarker]

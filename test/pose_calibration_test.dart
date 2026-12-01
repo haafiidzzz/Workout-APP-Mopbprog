@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pushup/services/pose_detector_service.dart';
+import 'package:pushup/services/pose/exercise_tracker.dart';
 
 void main() {
-  group('PoseDetectorService.calibrationThresholds', () {
+  group('ExerciseTracker.calibrationThresholds', () {
     test('derives separate thresholds from captured positions', () {
-      final thresholds = PoseDetectorService.calibrationThresholds(
+      final thresholds = ExerciseTracker.calibrationThresholds(
         extendedAngle: 170,
         bentAngle: 90,
       );
@@ -15,11 +15,11 @@ void main() {
     });
 
     test('supports sit-up and squat ranges captured from body joints', () {
-      final sitUp = PoseDetectorService.calibrationThresholds(
+      final sitUp = ExerciseTracker.calibrationThresholds(
         extendedAngle: 168,
         bentAngle: 82,
       );
-      final squat = PoseDetectorService.calibrationThresholds(
+      final squat = ExerciseTracker.calibrationThresholds(
         extendedAngle: 176,
         bentAngle: 92,
       );
@@ -34,7 +34,7 @@ void main() {
 
     test('rejects a range too small to calibrate reliably', () {
       expect(
-        PoseDetectorService.calibrationThresholds(
+        ExerciseTracker.calibrationThresholds(
           extendedAngle: 150,
           bentAngle: 130,
         ),
@@ -44,14 +44,14 @@ void main() {
 
     test('rejects reversed or out-of-range angles', () {
       expect(
-        PoseDetectorService.calibrationThresholds(
+        ExerciseTracker.calibrationThresholds(
           extendedAngle: 80,
           bentAngle: 150,
         ),
         isNull,
       );
       expect(
-        PoseDetectorService.calibrationThresholds(
+        ExerciseTracker.calibrationThresholds(
           extendedAngle: 181,
           bentAngle: 80,
         ),

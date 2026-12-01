@@ -3,10 +3,17 @@ import 'package:pushup/screens/home_screen.dart';
 import 'package:pushup/screens/progress_screen.dart';
 import 'package:pushup/screens/profile_screen.dart';
 import 'package:pushup/screens/pushup_screen.dart';
+import '../services/app_database.dart';
+import '../services/notification_inbox.dart';
 import '../utils/app_colors.dart';
+import '../utils/motion.dart';
+import '../utils/workout_plan.dart';
 
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key});
+  const MainScreen({super.key, required this.userId, required this.plan});
+
+  final String userId;
+  final WorkoutPlan plan;
 
   @override
   State<MainScreen> createState() => _MainScreenState();
@@ -15,14 +22,35 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int _selectedIndex = 0;
 
-  static const List<Widget> _pages = <Widget>[
-    HomeScreen(),
-    PushupScreen(),
-    ProgressScreen(),
-    ProfileScreen(),
+  late final _inbox = NotificationInbox(
+    accountId: widget.userId,
+    plan: widget.plan,
+    sessions: AppDatabase.watchSessions(widget.userId, limit: 100),
+  );
+  late final List<Widget> _pages = [
+    HomeScreen(inbox: _inbox),
+    const PushupScreen(),
+    const ProgressScreen(),
+    ProfileScreen(inbox: _inbox),
   ];
 
+  @override
+  void didUpdateWidget(covariant MainScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.plan.days != widget.plan.days ||
+        oldWidget.plan.time != widget.plan.time) {
+      _inbox.updatePlan(widget.plan);
+    }
+  }
+
+  @override
+  void dispose() {
+    _inbox.dispose();
+    super.dispose();
+  }
+
   void _onItemTapped(int index) {
+    if (index == _selectedIndex) return;
     setState(() {
       _selectedIndex = index;
     });
@@ -34,7 +62,18 @@ class _MainScreenState extends State<MainScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background(context),
-      body: _pages[_selectedIndex],
+      // Fade-through between tabs so switching never cuts abruptly.
+      body: AnimatedSwitcher(
+        duration: AppMotion.medium,
+        switchInCurve: AppMotion.enter,
+        switchOutCurve: AppMotion.exit,
+        transitionBuilder: AppMotion.fadeThrough,
+        layoutBuilder: AppMotion.topLayout,
+        child: KeyedSubtree(
+          key: ValueKey<int>(_selectedIndex),
+          child: _pages[_selectedIndex],
+        ),
+      ),
       extendBody: true,
       bottomNavigationBar: Container(
         margin: const EdgeInsets.all(20),
@@ -67,7 +106,7 @@ class _MainScreenState extends State<MainScreen> {
                 context: context,
                 icon: Icons.fitness_center_outlined,
                 activeIcon: Icons.fitness_center_rounded,
-                label: 'Push Up',
+                label: 'Workout',
                 index: 1,
               ),
               _buildNavItem(
@@ -119,8 +158,8 @@ class _MainScreenState extends State<MainScreen> {
 
     return BottomNavigationBarItem(
       icon: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
+        duration: AppMotion.medium,
+        curve: AppMotion.standard,
         padding: EdgeInsets.all(isSelected ? 12 : 8),
         decoration: BoxDecoration(
           color: isSelected
@@ -139,12 +178,23 @@ class _MainScreenState extends State<MainScreen> {
                 ]
               : [],
         ),
-        child: Icon(
-          isSelected ? activeIcon : icon,
-          size: 24,
-          color: isSelected
-              ? (isDark ? Colors.black : Colors.white)
-              : AppColors.secondaryText(context),
+        child: AnimatedScale(
+          scale: isSelected ? 1.08 : 1,
+          duration: AppMotion.medium,
+          curve: AppMotion.bounce,
+          child: AnimatedSwitcher(
+            duration: AppMotion.fast,
+            transitionBuilder: (child, animation) =>
+                FadeTransition(opacity: animation, child: child),
+            child: Icon(
+              isSelected ? activeIcon : icon,
+              key: ValueKey<bool>(isSelected),
+              size: 24,
+              color: isSelected
+                  ? (isDark ? Colors.black : Colors.white)
+                  : AppColors.secondaryText(context),
+            ),
+          ),
         ),
       ),
       label: label,

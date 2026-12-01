@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'app_colors.dart';
+import 'motion.dart';
 
 class ThemeProvider extends ChangeNotifier {
   bool _isDarkMode = true;
@@ -35,8 +37,9 @@ class ThemeProvider extends ChangeNotifier {
         primary: Colors.white,
         secondary: Color(0xFF8BC34A),
         surface: Color(0xFF1A1A1A),
-        background: Colors.black,
       ),
+      pageTransitionsTheme: AppMotion.pageTransitionsTheme,
+      extensions: const [AppPalette.dark],
     );
   }
 
@@ -52,8 +55,9 @@ class ThemeProvider extends ChangeNotifier {
         primary: Colors.black,
         secondary: Color(0xFF8BC34A),
         surface: Colors.white,
-        background: Color(0xFFF5F5F5),
       ),
+      pageTransitionsTheme: AppMotion.pageTransitionsTheme,
+      extensions: const [AppPalette.light],
     );
   }
 }

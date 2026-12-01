@@ -1,8 +1,23 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../utils/workout_plan.dart';
+
 class AppDatabase {
   static SupabaseClient get _client => Supabase.instance.client;
   static User? get currentUser => _client.auth.currentUser;
+  static const _workoutPlanKey = 'pushx_workout_plan';
+
+  static WorkoutPlan? workoutPlanFor(User user) =>
+      WorkoutPlan.fromMetadata(user.userMetadata?[_workoutPlanKey]);
+
+  static Future<void> saveWorkoutPlan(String userId, WorkoutPlan plan) async {
+    if (currentUser?.id != userId) {
+      throw StateError('Sign in again to save your workout plan.');
+    }
+    await _client.auth.updateUser(
+      UserAttributes(data: {_workoutPlanKey: plan.toMetadata()}),
+    );
+  }
 
   static Stream<Map<String, dynamic>?> watchProfile(String userId) {
     return _client
@@ -85,33 +100,82 @@ class AppDatabase {
     );
   }
 
-  static Future<void> saveWorkoutSession({
-    required String userId,
+  /// Saves a finished session exactly once and returns true when it was
+  /// newly stored (false when [sessionId] was already saved, e.g. on retry).
+  ///
+  /// Uses the `record_workout_session` RPC, which inserts the row and updates
+  /// profile totals in one transaction. If that function has not been deployed
+  /// yet, falls back to an idempotent insert plus the older per-rep total RPC.
+  static Future<bool> recordWorkoutSession({
+    required String sessionId,
     required String exerciseType,
-    required int pushUps,
-    required int pullUps,
-    int? reps,
-    int holdSeconds = 0,
-    required String duration,
+    required int reps,
+    required int holdSeconds,
     required int durationSeconds,
   }) async {
-    await _client.from('workout_sessions').insert({
-      'user_id': userId,
-      'exercise_type': exerciseType,
-      'push_ups': pushUps,
-      'pull_ups': pullUps,
-      'reps': reps ?? pushUps + pullUps,
-      'hold_seconds': holdSeconds,
-      'duration': duration,
-      'duration_seconds': durationSeconds,
-    });
+    try {
+      final result = await _client.rpc(
+        'record_workout_session',
+        params: {
+          'p_session_id': sessionId,
+          'p_exercise_type': exerciseType,
+          'p_reps': reps,
+          'p_hold_seconds': holdSeconds,
+          'p_duration_seconds': durationSeconds,
+        },
+      );
+      return result == true;
+    } on PostgrestException catch (error) {
+      // PGRST202: function not found in the schema cache (not migrated yet).
+      if (error.code != 'PGRST202') rethrow;
+    }
+    return _recordWorkoutSessionLegacy(
+      sessionId: sessionId,
+      exerciseType: exerciseType,
+      reps: reps,
+      holdSeconds: holdSeconds,
+      durationSeconds: durationSeconds,
+    );
   }
 
-  static Future<void> incrementExerciseTotal({required bool pullUp}) async {
-    await _client.rpc(
-      'increment_exercise_total',
-      params: {'exercise_type': pullUp ? 'pullUp' : 'pushUp'},
-    );
+  static Future<bool> _recordWorkoutSessionLegacy({
+    required String sessionId,
+    required String exerciseType,
+    required int reps,
+    required int holdSeconds,
+    required int durationSeconds,
+  }) async {
+    final user = currentUser;
+    if (user == null) throw StateError('Sign in to save your workout.');
+    final isPlank = exerciseType == 'plank';
+    final inserted = await _client
+        .from('workout_sessions')
+        .upsert(
+          {
+            'id': sessionId,
+            'user_id': user.id,
+            'exercise_type': exerciseType,
+            'push_ups': exerciseType == 'pushUp' ? reps : 0,
+            'pull_ups': exerciseType == 'pullUp' ? reps : 0,
+            'reps': isPlank ? 0 : reps,
+            'hold_seconds': isPlank ? holdSeconds : 0,
+            'duration': '${durationSeconds ~/ 60}m ${durationSeconds % 60}s',
+            'duration_seconds': durationSeconds,
+          },
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        )
+        .select('id');
+    if (inserted.isEmpty) return false;
+    if (exerciseType == 'pushUp' || exerciseType == 'pullUp') {
+      for (var i = 0; i < reps; i++) {
+        await _client.rpc(
+          'increment_exercise_total',
+          params: {'exercise_type': exerciseType},
+        );
+      }
+    }
+    return true;
   }
 
   static Future<void> updateProfile(

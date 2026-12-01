@@ -1,249 +1,87 @@
 import 'package:flutter/material.dart';
-import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 
+import '../services/pose/body_pose.dart';
+import '../services/pose/camera_geometry.dart';
+import '../services/pose/exercise_tracker.dart';
+
+/// Draws the tracked skeleton over a cover-fitted camera preview.
+///
+/// Landmarks arrive normalized to the upright frame; [mirror] flips them to
+/// match a mirrored front-camera preview. Only confidently visible joints are
+/// drawn, coloured by the current [assessment].
 class PosePainter extends CustomPainter {
-  final Pose? pose;
-  final Size imageSize;
-  final bool isGoodForm;
-  final bool isFrontCamera;
-
-  // FIX #5: Ganti dari `static` ke instance field agar tidak cross-contaminate antar frame
-  final Map<PoseLandmarkType, Offset> _previousPoints = {};
-  static const double _smoothingAlpha = 0.6; // 60% old, 40% new
-
   PosePainter({
-    required this.pose,
-    required this.imageSize,
-    required this.isGoodForm,
-    this.isFrontCamera = true,
-  });
+    required this.poses,
+    required this.assessment,
+    required this.mirror,
+  }) : super(repaint: poses);
 
-  // SMOOTHING FUNCTION - Low-pass filter untuk joint
-  Offset _smoothPoint(PoseLandmarkType type, Offset current) {
-    if (!_previousPoints.containsKey(type)) {
-      _previousPoints[type] = current;
-      return current;
-    }
+  final ValueNotifier<BodyPose?> poses;
+  final PoseAssessment assessment;
+  final bool mirror;
 
-    final old = _previousPoints[type]!;
-    final smoothed = Offset(
-      old.dx * _smoothingAlpha + current.dx * (1 - _smoothingAlpha),
-      old.dy * _smoothingAlpha + current.dy * (1 - _smoothingAlpha),
-    );
-    _previousPoints[type] = smoothed;
-    return smoothed;
-  }
+  static Color colorFor(PoseAssessment assessment) => switch (assessment) {
+    PoseAssessment.good => const Color(0xFF4CAF50),
+    PoseAssessment.needsCorrection => const Color(0xFFFF5252),
+    PoseAssessment.notReadable => const Color(0xFFFFC107),
+  };
+
+  static const _majorJoints = {
+    BodyLandmark.leftShoulder,
+    BodyLandmark.rightShoulder,
+    BodyLandmark.leftElbow,
+    BodyLandmark.rightElbow,
+    BodyLandmark.leftWrist,
+    BodyLandmark.rightWrist,
+    BodyLandmark.leftHip,
+    BodyLandmark.rightHip,
+    BodyLandmark.leftKnee,
+    BodyLandmark.rightKnee,
+    BodyLandmark.leftAnkle,
+    BodyLandmark.rightAnkle,
+  };
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (pose == null) return;
+    final p = poses.value;
+    if (p == null) return;
+    final transform = PreviewTransform.fit(
+      uprightSize: Size(p.aspectRatio, 1),
+      viewSize: size,
+      mirror: mirror,
+    );
+    final color = colorFor(assessment);
+    final line = Paint()
+      ..color = color.withValues(alpha: 0.9)
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    final halo = Paint()..color = Colors.white;
+    final dot = Paint()..color = color;
 
-    final paint = Paint()
-      ..color = isGoodForm
-          ? Colors.green.withOpacity(0.9)
-          : Colors.red.withOpacity(0.9)
-      ..strokeWidth = 6.0
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-
-    final pointPaint = Paint()
-      ..color = isGoodForm ? Colors.green : Colors.red
-      ..style = PaintingStyle.fill;
-
-    final landmarks = pose!.landmarks;
-
-    // Draw body connections
-    // Arms
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.leftShoulder],
-      landmarks[PoseLandmarkType.leftElbow],
-      size,
-      PoseLandmarkType.leftShoulder,
-      PoseLandmarkType.leftElbow,
-    );
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.leftElbow],
-      landmarks[PoseLandmarkType.leftWrist],
-      size,
-      PoseLandmarkType.leftElbow,
-      PoseLandmarkType.leftWrist,
-    );
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.rightShoulder],
-      landmarks[PoseLandmarkType.rightElbow],
-      size,
-      PoseLandmarkType.rightShoulder,
-      PoseLandmarkType.rightElbow,
-    );
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.rightElbow],
-      landmarks[PoseLandmarkType.rightWrist],
-      size,
-      PoseLandmarkType.rightElbow,
-      PoseLandmarkType.rightWrist,
-    );
-
-    // Shoulders
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.leftShoulder],
-      landmarks[PoseLandmarkType.rightShoulder],
-      size,
-      PoseLandmarkType.leftShoulder,
-      PoseLandmarkType.rightShoulder,
-    );
-
-    // Torso
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.leftShoulder],
-      landmarks[PoseLandmarkType.leftHip],
-      size,
-      PoseLandmarkType.leftShoulder,
-      PoseLandmarkType.leftHip,
-    );
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.rightShoulder],
-      landmarks[PoseLandmarkType.rightHip],
-      size,
-      PoseLandmarkType.rightShoulder,
-      PoseLandmarkType.rightHip,
-    );
-
-    // Hips
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.leftHip],
-      landmarks[PoseLandmarkType.rightHip],
-      size,
-      PoseLandmarkType.leftHip,
-      PoseLandmarkType.rightHip,
-    );
-
-    // Legs
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.leftHip],
-      landmarks[PoseLandmarkType.leftKnee],
-      size,
-      PoseLandmarkType.leftHip,
-      PoseLandmarkType.leftKnee,
-    );
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.leftKnee],
-      landmarks[PoseLandmarkType.leftAnkle],
-      size,
-      PoseLandmarkType.leftKnee,
-      PoseLandmarkType.leftAnkle,
-    );
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.rightHip],
-      landmarks[PoseLandmarkType.rightKnee],
-      size,
-      PoseLandmarkType.rightHip,
-      PoseLandmarkType.rightKnee,
-    );
-    _drawLine(
-      canvas,
-      paint,
-      landmarks[PoseLandmarkType.rightKnee],
-      landmarks[PoseLandmarkType.rightAnkle],
-      size,
-      PoseLandmarkType.rightKnee,
-      PoseLandmarkType.rightAnkle,
-    );
-
-    // Draw key points only (not all landmarks)
-    final keyPoints = [
-      PoseLandmarkType.leftShoulder,
-      PoseLandmarkType.rightShoulder,
-      PoseLandmarkType.leftElbow,
-      PoseLandmarkType.rightElbow,
-      PoseLandmarkType.leftWrist,
-      PoseLandmarkType.rightWrist,
-      PoseLandmarkType.leftHip,
-      PoseLandmarkType.rightHip,
-      PoseLandmarkType.leftKnee,
-      PoseLandmarkType.rightKnee,
-      PoseLandmarkType.leftAnkle,
-      PoseLandmarkType.rightAnkle,
+    final points = [
+      for (final joint in BodyLandmark.values)
+        p.isVisible(joint) ? transform.map(p[joint].x, p[joint].y) : null,
     ];
 
-    for (var type in keyPoints) {
-      final landmark = landmarks[type];
-      if (landmark != null) {
-        // FIX #4: Pass type langsung ke _getOffset, bukan di-approximate dari Y position
-        final offset = _getOffset(landmark, size, type);
-        // Draw white circle as border
-        canvas.drawCircle(
-          offset,
-          10,
-          Paint()..color = Colors.white,
-        );
-        // Draw colored center
-        canvas.drawCircle(offset, 7, pointPaint);
+    for (final (a, b) in kSkeletonConnections) {
+      final start = points[a.index];
+      final end = points[b.index];
+      if (start != null && end != null) {
+        canvas.drawLine(start, end, line);
       }
     }
-  }
-
-  void _drawLine(
-    Canvas canvas,
-    Paint paint,
-    PoseLandmark? start,
-    PoseLandmark? end,
-    Size size,
-    PoseLandmarkType startType,
-    PoseLandmarkType endType,
-  ) {
-    if (start != null && end != null) {
-      // FIX #4: Pass type eksplisit ke _getOffset
-      final startOffset = _getOffset(start, size, startType);
-      final endOffset = _getOffset(end, size, endType);
-
-      canvas.drawLine(startOffset, endOffset, paint);
+    for (final joint in BodyLandmark.values) {
+      final point = points[joint.index];
+      if (point == null) continue;
+      final major = _majorJoints.contains(joint);
+      canvas.drawCircle(point, major ? 8 : 4, halo);
+      canvas.drawCircle(point, major ? 5.5 : 2.5, dot);
     }
-  }
-
-  // FIX #4: Tambahkan parameter `type` agar smoothing key selalu tepat
-  Offset _getOffset(PoseLandmark landmark, Size size, PoseLandmarkType type) {
-    // Scale coordinates properly
-    final double scaleX = size.width / imageSize.width;
-    final double scaleY = size.height / imageSize.height;
-
-    // Mirror X coordinate for front camera
-    double x = landmark.x * scaleX;
-    if (isFrontCamera) {
-      x = size.width - x;
-    }
-
-    final rawOffset = Offset(x, landmark.y * scaleY);
-
-    // FIX #4 & #5: Gunakan type yang benar dan instance map (bukan static)
-    return _smoothPoint(type, rawOffset);
   }
 
   @override
-  bool shouldRepaint(covariant PosePainter oldDelegate) {
-    return oldDelegate.pose != pose ||
-        oldDelegate.isGoodForm != isGoodForm ||
-        oldDelegate.isFrontCamera != isFrontCamera;
-  }
+  bool shouldRepaint(covariant PosePainter old) =>
+      old.poses != poses ||
+      old.assessment != assessment ||
+      old.mirror != mirror;
 }
