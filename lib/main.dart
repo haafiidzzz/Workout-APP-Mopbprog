@@ -41,7 +41,7 @@ class MyApp extends StatelessWidget {
               : ThemeMode.light,
           themeAnimationDuration: AppMotion.slow,
           themeAnimationCurve: AppMotion.standard,
-          home: const AuthGate(),
+          home: home ?? const AuthGate(),
         );
       },
     );

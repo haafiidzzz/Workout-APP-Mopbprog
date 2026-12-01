@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 import '../services/app_database.dart';
 import '../services/notification_inbox.dart';
 import '../utils/theme_provider.dart';
 import '../utils/app_colors.dart';
 import '../utils/motion.dart';
+import '../utils/fitness_goal_utils.dart';
 import '../utils/skeleton.dart';
 import 'workout_plan_screen.dart';
 import 'notifications_screen.dart';
@@ -26,10 +25,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     with SingleTickerProviderStateMixin {
   AnimationController? _rotateController;
   Map<String, dynamic>? _userData;
-  String? _avatarUrl;
   bool _isLoading = true;
-  bool _isAvatarUploading = false;
-  final ImagePicker _imagePicker = ImagePicker();
 
   final List<Color> avatarColors = [
     const Color(0xFFFF6B6B),
@@ -89,7 +85,6 @@ class _ProfileScreenState extends State<ProfileScreen>
           if (!mounted) return;
           setState(() {
             _userData = data;
-            _avatarUrl = avatarUrl;
             _isLoading = false;
           });
         } else {
@@ -104,12 +99,9 @@ class _ProfileScreenState extends State<ProfileScreen>
                   'username': AppDatabase.defaultUsername(user.id),
                   'fitnessGoal': 'maintain',
                 };
-            _avatarUrl = null;
             _isLoading = false;
           });
         }
-      } else if (mounted) {
-        setState(() => _isLoading = false);
       } else if (mounted) {
         setState(() => _isLoading = false);
       }
@@ -195,10 +187,6 @@ class _ProfileScreenState extends State<ProfileScreen>
         (_userData?['name'] ?? user?.userMetadata?['name'] ?? 'User')
             .toString()
             .trim();
-    final username =
-        (_userData?['username'] ??
-                (user == null ? 'user' : AppDatabase.defaultUsername(user.id)))
-            .toString();
     final userInitials = _getInitials(userName);
     final avatarColor = _getAvatarColor(userName);
 
@@ -900,14 +888,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     final nameController = TextEditingController(
       text: _userData?['name']?.toString() ?? '',
     );
-    final user = AppDatabase.currentUser;
-    final usernameController = TextEditingController(
-      text:
-          _userData?['username']?.toString() ??
-          (user == null ? '' : AppDatabase.defaultUsername(user.id)),
-    );
-    var saving = false;
-
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1503,7 +1483,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                 decoration: BoxDecoration(
                   color: unlocked
                       ? const Color(0xFFFFD700).withValues(alpha: 0.1)
-                      ? const Color(0xFFFFD700).withValues(alpha: 0.1)
                       : AppColors.cardBackground(context),
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
@@ -1631,7 +1610,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
                 decoration: BoxDecoration(
                   color: unlocked
-                      ? const Color(0xFFFFD700).withValues(alpha: 0.2)
                       ? const Color(0xFFFFD700).withValues(alpha: 0.2)
                       : AppColors.inputBackground(context),
                   borderRadius: BorderRadius.circular(12),
