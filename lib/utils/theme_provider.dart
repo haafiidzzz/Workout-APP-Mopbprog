@@ -25,18 +25,80 @@ class ThemeProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  TextTheme _textTheme(Brightness brightness) {
+    final base = brightness == Brightness.dark
+        ? Typography.material2021().white
+        : Typography.material2021().black;
+    final body = base.apply(fontFamily: 'PushXInter');
+    TextStyle display(TextStyle? style) =>
+        style?.copyWith(fontFamily: 'PushXBricolage') ?? const TextStyle();
+    return body.copyWith(
+      displayLarge: display(body.displayLarge),
+      displayMedium: display(body.displayMedium),
+      displaySmall: display(body.displaySmall),
+      headlineLarge: display(body.headlineLarge),
+      headlineMedium: display(body.headlineMedium),
+      headlineSmall: display(body.headlineSmall),
+      titleLarge: display(body.titleLarge),
+    );
+  }
+
+  InputDecorationTheme _inputDecoration(AppPalette palette) =>
+      InputDecorationTheme(
+        filled: true,
+        fillColor: palette.inputBackground,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
+        labelStyle: TextStyle(color: palette.secondaryText),
+        hintStyle: TextStyle(color: palette.tertiaryText),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: palette.cardBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: palette.cardBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.green, width: 1.6),
+        ),
+      );
+
   ThemeData get darkTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      scaffoldBackgroundColor: Colors.black,
-      primaryColor: Colors.white,
-      cardColor: const Color(0xFF1A1A1A),
-      dividerColor: const Color(0xFF2A2A2A),
+      fontFamily: 'PushXInter',
+      textTheme: _textTheme(Brightness.dark),
+      scaffoldBackgroundColor: AppPalette.dark.background,
+      primaryColor: AppColors.green,
+      cardColor: AppPalette.dark.cardBackground,
+      dividerColor: AppPalette.dark.cardBorder,
       colorScheme: const ColorScheme.dark(
-        primary: Colors.white,
-        secondary: Color(0xFF8BC34A),
-        surface: Color(0xFF1A1A1A),
+        primary: AppColors.green,
+        onPrimary: Color(0xFF172012),
+        secondary: AppColors.blue,
+        surface: Color(0xFF171F19),
+      ),
+      inputDecorationTheme: _inputDecoration(AppPalette.dark),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: AppColors.green,
+          foregroundColor: const Color(0xFF172012),
+          textStyle: const TextStyle(fontWeight: FontWeight.w800),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: AppPalette.dark.cardBackground,
+        contentTextStyle: const TextStyle(color: Color(0xFFF4F8F0)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       pageTransitionsTheme: AppMotion.pageTransitionsTheme,
       extensions: const [AppPalette.dark],
@@ -47,14 +109,34 @@ class ThemeProvider extends ChangeNotifier {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
-      scaffoldBackgroundColor: const Color(0xFFF5F5F5),
-      primaryColor: Colors.black,
+      fontFamily: 'PushXInter',
+      textTheme: _textTheme(Brightness.light),
+      scaffoldBackgroundColor: AppPalette.light.background,
+      primaryColor: const Color(0xFF557E24),
       cardColor: Colors.white,
-      dividerColor: const Color(0xFFE0E0E0),
+      dividerColor: AppPalette.light.cardBorder,
       colorScheme: const ColorScheme.light(
-        primary: Colors.black,
-        secondary: Color(0xFF8BC34A),
+        primary: Color(0xFF557E24),
+        onPrimary: Colors.white,
+        secondary: Color(0xFF287A9F),
         surface: Colors.white,
+      ),
+      inputDecorationTheme: _inputDecoration(AppPalette.light),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: const Color(0xFF557E24),
+          foregroundColor: Colors.white,
+          textStyle: const TextStyle(fontWeight: FontWeight.w800),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF172018),
+        contentTextStyle: const TextStyle(color: Colors.white),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       pageTransitionsTheme: AppMotion.pageTransitionsTheme,
       extensions: const [AppPalette.light],

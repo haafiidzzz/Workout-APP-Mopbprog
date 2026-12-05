@@ -53,19 +53,28 @@ class ChallengeService {
 
   static int calculateProgress(
     ChallengeDefinition challenge,
-    List<Map<String, dynamic>> sessions,
-  ) {
+    List<Map<String, dynamic>> sessions, {
+    DateTime? joinedAt,
+  }) {
     final now = DateTime.now();
-    final start = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).subtract(Duration(days: challenge.days - 1));
+    final start =
+        joinedAt ??
+        DateTime(
+          now.year,
+          now.month,
+          now.day,
+        ).subtract(Duration(days: challenge.days - 1));
+    final end = joinedAt?.add(Duration(days: challenge.days));
 
     return sessions.fold<int>(0, (total, session) {
       if (session['exerciseType'] != challenge.exerciseType) return total;
       final timestamp = parseDatabaseDate(session['timestamp']);
-      if (timestamp == null || timestamp.isBefore(start)) return total;
+      if (timestamp == null ||
+          timestamp.isBefore(start) ||
+          timestamp.isAfter(now) ||
+          (end != null && !timestamp.isBefore(end))) {
+        return total;
+      }
 
       if (challenge.exerciseType == 'plank') {
         return total + ((session['holdSeconds'] as num?)?.toInt() ?? 0);

@@ -721,6 +721,7 @@ class _MovementDetailSheet extends StatelessWidget {
                   color: foreground,
                   fontSize: 25,
                   fontWeight: FontWeight.w900,
+                  fontFamily: 'PushXBricolage',
                 ),
               ),
             ),
@@ -880,6 +881,7 @@ class WorkoutProgramView extends StatelessWidget {
                             style: const TextStyle(
                               fontSize: 31,
                               fontWeight: FontWeight.w900,
+                              fontFamily: 'PushXBricolage',
                               height: 1.1,
                             ),
                           ),

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:provider/provider.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:math' as math;
 import '../services/app_database.dart';
+import '../services/workout_reminder_service.dart';
 import '../services/notification_inbox.dart';
 import '../utils/theme_provider.dart';
 import '../utils/app_colors.dart';
@@ -26,6 +29,11 @@ class _ProfileScreenState extends State<ProfileScreen>
   AnimationController? _rotateController;
   Map<String, dynamic>? _userData;
   bool _isLoading = true;
+  String? _avatarUrl;
+  int _weeklyWorkouts = 0;
+  int _weeklyReps = 0;
+  bool _reminderEnabled = false;
+  TimeOfDay _reminderTime = const TimeOfDay(hour: 19, minute: 0);
 
   final List<Color> avatarColors = [
     const Color(0xFFFF6B6B),
@@ -47,6 +55,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     )..repeat();
 
     _loadUserData();
+    _loadReminderSettings();
   }
 
   @override
@@ -82,9 +91,30 @@ class _ProfileScreenState extends State<ProfileScreen>
       if (user != null) {
         final data = await AppDatabase.loadProfile(user.id);
         if (data != null) {
+          final sessions = await AppDatabase.loadSessions(user.id);
+          final weekStart = DateTime.now().subtract(
+            Duration(days: DateTime.now().weekday - 1),
+          );
+          final weekly = sessions.where((session) {
+            final timestamp = DateTime.tryParse('${session['timestamp']}');
+            return timestamp != null &&
+                timestamp.isAfter(
+                  DateTime(weekStart.year, weekStart.month, weekStart.day),
+                );
+          });
+          final avatarPath = data['avatarPath']?.toString();
+          final avatarUrl = avatarPath == null
+              ? null
+              : await AppDatabase.createAvatarSignedUrl(avatarPath);
           if (!mounted) return;
           setState(() {
             _userData = data;
+            _avatarUrl = avatarUrl;
+            _weeklyWorkouts = weekly.length;
+            _weeklyReps = weekly.fold<int>(
+              0,
+              (sum, session) => sum + (session['reps'] as num? ?? 0).toInt(),
+            );
             _isLoading = false;
           });
         } else {
@@ -114,6 +144,100 @@ class _ProfileScreenState extends State<ProfileScreen>
         SnackBar(content: Text('Could not load your profile: $e')),
       );
     }
+  }
+
+  Future<void> _loadReminderSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _reminderEnabled = prefs.getBool('workoutReminderEnabled') ?? false;
+      _reminderTime = TimeOfDay(
+        hour: prefs.getInt('workoutReminderHour') ?? 19,
+        minute: prefs.getInt('workoutReminderMinute') ?? 0,
+      );
+    });
+  }
+
+  Future<void> _pickAvatar() async {
+    try {
+      final image = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 82,
+        maxWidth: 1200,
+      );
+      if (image == null) return;
+      final bytes = await image.readAsBytes();
+      final extension = image.name.split('.').last.toLowerCase();
+      final contentType = switch (extension) {
+        'png' => 'image/png',
+        'webp' => 'image/webp',
+        _ => 'image/jpeg',
+      };
+      final user = AppDatabase.currentUser;
+      if (user == null) return;
+      final path = await AppDatabase.uploadProfileAvatar(
+        userId: user.id,
+        bytes: bytes,
+        extension: extension,
+        contentType: contentType,
+      );
+      final url = await AppDatabase.createAvatarSignedUrl(path);
+      if (mounted) setState(() => _avatarUrl = url);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Foto profil gagal diperbarui: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _setReminder(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      if (enabled) {
+        final granted = await WorkoutReminderService.instance
+            .requestPermission();
+        if (!granted) {
+          if (mounted)
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Izin notifikasi belum diberikan.')),
+            );
+          return;
+        }
+        await WorkoutReminderService.instance.scheduleDailyReminder(
+          hour: _reminderTime.hour,
+          minute: _reminderTime.minute,
+        );
+      } else {
+        await WorkoutReminderService.instance.cancelDailyReminder();
+      }
+      await prefs.setBool('workoutReminderEnabled', enabled);
+      if (mounted) setState(() => _reminderEnabled = enabled);
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Pengingat gagal diperbarui: $error')),
+        );
+    }
+  }
+
+  Future<void> _chooseReminderTime() async {
+    final time = await showTimePicker(
+      context: context,
+      initialTime: _reminderTime,
+    );
+    if (time == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('workoutReminderHour', time.hour);
+    await prefs.setInt('workoutReminderMinute', time.minute);
+    if (_reminderEnabled) {
+      await WorkoutReminderService.instance.scheduleDailyReminder(
+        hour: time.hour,
+        minute: time.minute,
+      );
+    }
+    if (mounted) setState(() => _reminderTime = time);
   }
 
   @override
@@ -173,12 +297,6 @@ class _ProfileScreenState extends State<ProfileScreen>
   /// Staggered entrance for a top-level section of the profile.
   Widget _section(int index, Widget child) =>
       FadeSlideIn(delay: AppMotion.staggerDelay(index), child: child);
-
-  /// Shows an int statistic with a count-up, or the raw text otherwise.
-  Widget _countText(Object? value, TextStyle style) {
-    if (value is int) return AnimatedCount(value: value, style: style);
-    return Text('$value', style: style);
-  }
 
   Widget _buildProfileContent(BuildContext context) {
     final user = AppDatabase.currentUser;
@@ -241,6 +359,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                           style: TextStyle(
                             fontSize: 32,
                             fontWeight: FontWeight.w900,
+                            fontFamily: 'PushXBricolage',
                             color: AppColors.primaryText(context),
                             letterSpacing: -1,
                           ),
@@ -290,21 +409,50 @@ class _ProfileScreenState extends State<ProfileScreen>
                               shape: BoxShape.circle,
                               color: AppColors.background(context),
                             ),
-                            child: CircleAvatar(
-                              radius: 60,
-                              backgroundColor: avatarColor,
-                              child: PopSwitcher(
-                                value: userInitials,
-                                child: Text(
-                                  userInitials,
-                                  style: const TextStyle(
-                                    fontSize: 40,
-                                    fontWeight: FontWeight.w900,
-                                    color: Colors.white,
-                                    letterSpacing: -1,
+                            child: Stack(
+                              children: [
+                                CircleAvatar(
+                                  radius: 60,
+                                  backgroundColor: avatarColor,
+                                  backgroundImage: _avatarUrl == null
+                                      ? null
+                                      : NetworkImage(_avatarUrl!),
+                                  child: _avatarUrl == null
+                                      ? PopSwitcher(
+                                          value: userInitials,
+                                          child: Text(
+                                            userInitials,
+                                            style: const TextStyle(
+                                              fontSize: 40,
+                                              fontWeight: FontWeight.w900,
+                                              color: Colors.white,
+                                              letterSpacing: -1,
+                                            ),
+                                          ),
+                                        )
+                                      : null,
+                                ),
+                                Positioned(
+                                  right: 0,
+                                  bottom: 0,
+                                  child: Material(
+                                    color: AppColors.primaryText(context),
+                                    shape: const CircleBorder(),
+                                    child: InkWell(
+                                      onTap: _pickAvatar,
+                                      customBorder: const CircleBorder(),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(9),
+                                        child: Icon(
+                                          Icons.camera_alt_rounded,
+                                          size: 18,
+                                          color: AppColors.background(context),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
                           ),
                         ),
@@ -328,6 +476,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                             style: TextStyle(
                               fontSize: 28,
                               fontWeight: FontWeight.w900,
+                              fontFamily: 'PushXBricolage',
                               color: AppColors.primaryText(context),
                               letterSpacing: -0.5,
                             ),
@@ -375,63 +524,13 @@ class _ProfileScreenState extends State<ProfileScreen>
 
                   const SizedBox(height: 40),
 
-                  // Stats Cards
-                  _section(
-                    2,
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildStatCard(
-                            context,
-                            icon: Icons.local_fire_department_rounded,
-                            value: _userData?['totalPushUps'] ?? 0,
-                            label: 'Total Push Ups',
-                            gradient: [
-                              const Color(0xFFFF6B6B),
-                              const Color(0xFFFF8E53),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _buildStatCard(
-                            context,
-                            icon: Icons.sports_gymnastics_rounded,
-                            value: _userData?['totalPullUps'] ?? 0,
-                            label: 'Total Pull-ups',
-                            gradient: [
-                              const Color(0xFF03A9F4),
-                              const Color(0xFF0288D1),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _buildStatCard(
-                            context,
-                            icon: Icons.emoji_events_rounded,
-                            value: _userData?['achievements'] ?? 0,
-                            label: 'Achievements',
-                            gradient: [
-                              const Color(0xFFFFD93D),
-                              const Color(0xFFFFA500),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  _section(2, _buildProgressSummary(context)),
 
-                  const SizedBox(height: 40),
-
-                  // Achievements Section
-                  _section(3, _buildAchievementsSection(context)),
-
-                  const SizedBox(height: 40),
+                  const SizedBox(height: 24),
 
                   // Menu Items
                   _section(
-                    4,
+                    3,
                     _buildPremiumMenuItem(
                       context,
                       icon: Icons.calendar_month_rounded,
@@ -461,6 +560,17 @@ class _ProfileScreenState extends State<ProfileScreen>
                     5,
                     _buildPremiumMenuItem(
                       context,
+                      icon: Icons.emoji_events_rounded,
+                      text: 'Achievements',
+                      subtitle: 'View your workout milestones',
+                      onTap: () => _showAchievements(context),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _section(
+                    6,
+                    _buildPremiumMenuItem(
+                      context,
                       icon: Icons.edit_rounded,
                       text: 'Edit Profile',
                       subtitle: 'Update your personal information',
@@ -471,7 +581,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   ),
                   const SizedBox(height: 12),
                   _section(
-                    6,
+                    7,
                     _buildPremiumMenuItem(
                       context,
                       icon: Icons.bar_chart_rounded,
@@ -484,12 +594,26 @@ class _ProfileScreenState extends State<ProfileScreen>
                   ),
                   const SizedBox(height: 12),
 
+                  _section(
+                    8,
+                    _buildPremiumMenuItem(
+                      context,
+                      icon: Icons.notifications_active_outlined,
+                      text: 'Workout Reminder',
+                      subtitle: _reminderEnabled
+                          ? 'Setiap hari pukul ${_reminderTime.format(context)}'
+                          : 'Atur jadwal pengingat latihan',
+                      onTap: _showReminderSettings,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
                   // Theme Toggle - FITUR BARU!
-                  _section(7, _buildThemeToggle(context)),
+                  _section(9, _buildThemeToggle(context)),
 
                   const SizedBox(height: 12),
                   _section(
-                    8,
+                    10,
                     _buildPremiumMenuItem(
                       context,
                       icon: Icons.lock_outline_rounded,
@@ -505,7 +629,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
                   // Logout Button
                   _section(
-                    9,
+                    11,
                     PressableScale(
                       child: Container(
                         width: double.infinity,
@@ -557,7 +681,7 @@ class _ProfileScreenState extends State<ProfileScreen>
 
                   // App Version
                   _section(
-                    10,
+                    12,
                     Text(
                       'Version 1.0.0',
                       style: TextStyle(
@@ -575,59 +699,6 @@ class _ProfileScreenState extends State<ProfileScreen>
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildStatCard(
-    BuildContext context, {
-    required IconData icon,
-    required Object? value,
-    required String label,
-    required List<Color> gradient,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.cardBackground(context),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.cardBorder(context), width: 1),
-      ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: gradient,
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: Colors.white, size: 24),
-          ),
-          const SizedBox(height: 12),
-          _countText(
-            value,
-            TextStyle(
-              color: AppColors.primaryText(context),
-              fontSize: 22,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.5,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: AppColors.secondaryText(context),
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -714,6 +785,138 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProgressSummary(BuildContext context) {
+    final goal = (_userData?['weeklyWorkoutGoal'] as num?)?.toInt() ?? 3;
+    final progress = (goal == 0 ? 0.0 : _weeklyWorkouts / goal).clamp(0.0, 1.0);
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground(context),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.cardBorder(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Progress minggu ini',
+            style: TextStyle(
+              color: AppColors.primaryText(context),
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _progressMetric(
+                  context,
+                  'Sesi latihan',
+                  '$_weeklyWorkouts / $goal',
+                ),
+              ),
+              Expanded(
+                child: _progressMetric(context, 'Repetisi', '$_weeklyReps'),
+              ),
+              Expanded(
+                child: _progressMetric(
+                  context,
+                  'Total push-up',
+                  '${_userData?['totalPushUps'] ?? 0}',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 8,
+              backgroundColor: AppColors.inputBackground(context),
+              valueColor: const AlwaysStoppedAnimation(AppColors.green),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _progressMetric(BuildContext context, String label, String value) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              color: AppColors.primaryText(context),
+              fontWeight: FontWeight.w900,
+              fontSize: 18,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            style: TextStyle(
+              color: AppColors.tertiaryText(context),
+              fontSize: 11,
+            ),
+          ),
+        ],
+      );
+
+  void _showReminderSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.cardBackground(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Pengingat latihan',
+                style: TextStyle(
+                  color: AppColors.primaryText(context),
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Pengingat harian'),
+                subtitle: Text(
+                  'Notifikasi lokal setiap hari pukul ${_reminderTime.format(context)}',
+                ),
+                value: _reminderEnabled,
+                onChanged: (enabled) async {
+                  await _setReminder(enabled);
+                  if (mounted) Navigator.pop(sheetContext);
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Waktu pengingat'),
+                trailing: Text(_reminderTime.format(context)),
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  await _chooseReminderTime();
+                },
+              ),
+            ],
           ),
         ),
       ),
@@ -888,6 +1091,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     final nameController = TextEditingController(
       text: _userData?['name']?.toString() ?? '',
     );
+    final usernameController = TextEditingController(
+      text: _userData?['username']?.toString() ?? '',
+    );
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -920,6 +1126,22 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: usernameController,
+              style: TextStyle(color: AppColors.primaryText(context)),
+              decoration: InputDecoration(
+                labelText: 'Username',
+                prefixText: '@',
+                labelStyle: TextStyle(color: AppColors.secondaryText(context)),
+                filled: true,
+                fillColor: AppColors.inputBackground(context),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
           ],
         ),
         actions: [
@@ -939,9 +1161,15 @@ class _ProfileScreenState extends State<ProfileScreen>
               if (user != null) {
                 await AppDatabase.updateProfile(user.id, {
                   'name': nameController.text,
+                  'username': usernameController.text.trim().toLowerCase(),
                 });
                 await Supabase.instance.client.auth.updateUser(
-                  UserAttributes(data: {'name': nameController.text}),
+                  UserAttributes(
+                    data: {
+                      'name': nameController.text,
+                      'username': usernameController.text.trim().toLowerCase(),
+                    },
+                  ),
                 );
                 await _loadUserData();
                 if (context.mounted) Navigator.pop(context);
@@ -1309,9 +1537,147 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   void _showPrivacySettings(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Privacy settings coming soon!')),
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.cardBackground(context),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.lock_reset_rounded),
+              title: const Text('Ganti kata sandi'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _showPasswordDialog();
+              },
+            ),
+            ListTile(
+              leading: const Icon(
+                Icons.delete_forever_rounded,
+                color: Colors.red,
+              ),
+              title: const Text(
+                'Hapus akun',
+                style: TextStyle(color: Colors.red),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _confirmDeleteAccount();
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
     );
+  }
+
+  void _showPasswordDialog() {
+    final passwordController = TextEditingController();
+    final confirmController = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Ganti kata sandi'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: passwordController,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Kata sandi baru'),
+            ),
+            TextField(
+              controller: confirmController,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Ulangi kata sandi'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final password = passwordController.text;
+              if (password.length < 8 || password != confirmController.text) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Kata sandi minimal 8 karakter dan harus sama.',
+                    ),
+                  ),
+                );
+                return;
+              }
+              try {
+                await Supabase.instance.client.auth.updateUser(
+                  UserAttributes(password: password),
+                );
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted)
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Kata sandi berhasil diperbarui.'),
+                    ),
+                  );
+              } catch (error) {
+                if (mounted)
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Kata sandi gagal diperbarui: $error'),
+                    ),
+                  );
+              }
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteAccount() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Hapus akun?'),
+        content: const Text(
+          'Akun dan data latihan terkait akan dihapus permanen.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Hapus akun'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await Supabase.instance.client.rpc('delete_my_account');
+      await Supabase.instance.client.auth.signOut();
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Akun gagal dihapus: $error. Pastikan schema Supabase sudah diperbarui.',
+            ),
+          ),
+        );
+    }
   }
 
   void _showLogoutDialog(BuildContext context) {
@@ -1373,6 +1739,8 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Widget _buildAchievementsSection(BuildContext context) {
     final totalPushUps = _userData?['totalPushUps'] ?? 0;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final columnCount = screenWidth < 400 ? 2 : 3;
 
     final achievements = [
       {
@@ -1461,11 +1829,11 @@ class _ProfileScreenState extends State<ProfileScreen>
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columnCount,
             crossAxisSpacing: 12,
             mainAxisSpacing: 12,
-            childAspectRatio: 0.85,
+            childAspectRatio: columnCount == 2 ? 0.92 : 0.9,
           ),
           itemCount: achievements.length,
           itemBuilder: (context, index) {
@@ -1479,7 +1847,7 @@ class _ProfileScreenState extends State<ProfileScreen>
               child: AnimatedContainer(
                 duration: _duration(context, AppMotion.medium),
                 curve: AppMotion.standard,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: unlocked
                       ? const Color(0xFFFFD700).withValues(alpha: 0.1)
@@ -1498,7 +1866,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                     Text(
                       achievement['icon'] as String,
                       style: TextStyle(
-                        fontSize: 32,
+                        fontSize: 30,
                         color: unlocked ? null : Colors.grey,
                       ),
                     ),

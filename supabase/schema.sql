@@ -101,6 +101,14 @@ create table if not exists public.weight_logs (
   unique (user_id, legacy_id)
 );
 
+create table if not exists public.user_challenges (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  challenge_id text not null
+    check (challenge_id in ('push-100', 'plank-300', 'squat-150')),
+  joined_at timestamptz not null default now(),
+  primary key (user_id, challenge_id)
+);
+
 create index if not exists weight_logs_user_timestamp_idx
   on public.weight_logs (user_id, timestamp desc);
 
@@ -108,6 +116,7 @@ alter table public.profiles enable row level security;
 alter table public.workout_sessions enable row level security;
 alter table public.body_metrics enable row level security;
 alter table public.weight_logs enable row level security;
+alter table public.user_challenges enable row level security;
 
 drop policy if exists "Authenticated users can view leaderboard profiles"
   on public.profiles;
@@ -132,6 +141,17 @@ grant update (
 )
   on public.profiles to authenticated;
 grant select, insert on public.profiles to authenticated;
+
+drop policy if exists "Users can view their challenge memberships"
+  on public.user_challenges;
+create policy "Users can view their challenge memberships"
+  on public.user_challenges for select to authenticated
+  using ((select auth.uid()) = user_id);
+drop policy if exists "Users can join challenges" on public.user_challenges;
+create policy "Users can join challenges"
+  on public.user_challenges for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+grant select, insert on public.user_challenges to authenticated;
 
 insert into storage.buckets (id, name, public)
 values ('avatars', 'avatars', false)
@@ -447,6 +467,76 @@ $$;
 revoke all on function public.get_exercise_leaderboard(timestamptz, text) from public;
 grant execute on function public.get_exercise_leaderboard(timestamptz, text)
   to authenticated;
+
+create or replace function public.delete_my_account()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+
+  delete from storage.objects
+  where bucket_id = 'avatars'
+    and name like auth.uid()::text || '/%';
+  delete from auth.users where id = auth.uid();
+end;
+$$;
+
+revoke all on function public.delete_my_account() from public;
+grant execute on function public.delete_my_account() to authenticated;
+
+create or replace function public.get_challenge_leaderboard(p_challenge_id text)
+returns table (user_id uuid, username text, value bigint, joined_at timestamptz)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_exercise_type text;
+  v_target_days integer := 7;
+begin
+  v_exercise_type := case p_challenge_id
+    when 'push-100' then 'pushUp'
+    when 'plank-300' then 'plank'
+    when 'squat-150' then 'squat'
+    else null
+  end;
+  if v_exercise_type is null then
+    raise exception 'Unknown challenge';
+  end if;
+
+  return query
+    select uc.user_id,
+      coalesce(p.username, 'unknown')::text,
+      coalesce(sum(
+        case
+          when v_exercise_type = 'pushUp' then s.push_ups
+          when v_exercise_type = 'plank' then s.hold_seconds
+          else s.reps
+        end
+      ), 0)::bigint as value,
+      uc.joined_at
+    from public.user_challenges uc
+    left join public.profiles p on p.id = uc.user_id
+    left join public.workout_sessions s
+      on s.user_id = uc.user_id
+      and s.exercise_type = v_exercise_type
+      and s.timestamp >= uc.joined_at
+      and s.timestamp < uc.joined_at + make_interval(days => v_target_days)
+      and s.timestamp <= now()
+    where uc.challenge_id = p_challenge_id
+    group by uc.user_id, p.username, uc.joined_at
+    order by 3 desc, 4 asc
+    limit 100;
+end;
+$$;
+
+revoke all on function public.get_challenge_leaderboard(text) from public;
+grant execute on function public.get_challenge_leaderboard(text) to authenticated;
 
 do $$
 begin

@@ -28,7 +28,7 @@ class _MainScreenState extends State<MainScreen> {
     sessions: AppDatabase.watchSessions(widget.userId, limit: 100),
   );
   late final List<Widget> _pages = [
-    HomeScreen(inbox: _inbox),
+    HomeScreen(inbox: _inbox, onStartWorkout: () => _onItemTapped(1)),
     const PushupScreen(),
     const ProgressScreen(),
     ProfileScreen(inbox: _inbox),
@@ -128,7 +128,7 @@ class _MainScreenState extends State<MainScreen> {
             onTap: _onItemTapped,
             backgroundColor: Colors.transparent,
             type: BottomNavigationBarType.fixed,
-            selectedItemColor: isDark ? Colors.white : Colors.black,
+            selectedItemColor: AppColors.primaryText(context),
             unselectedItemColor: AppColors.secondaryText(context),
             showSelectedLabels: true,
             showUnselectedLabels: true,
@@ -162,9 +162,7 @@ class _MainScreenState extends State<MainScreen> {
         curve: AppMotion.standard,
         padding: EdgeInsets.all(isSelected ? 12 : 8),
         decoration: BoxDecoration(
-          color: isSelected
-              ? (isDark ? Colors.white : Colors.black)
-              : Colors.transparent,
+          color: isSelected ? AppColors.green : Colors.transparent,
           borderRadius: BorderRadius.circular(16),
           boxShadow: isSelected
               ? [
@@ -191,7 +189,7 @@ class _MainScreenState extends State<MainScreen> {
               key: ValueKey<bool>(isSelected),
               size: 24,
               color: isSelected
-                  ? (isDark ? Colors.black : Colors.white)
+                  ? const Color(0xFF172012)
                   : AppColors.secondaryText(context),
             ),
           ),

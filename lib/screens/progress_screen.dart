@@ -133,6 +133,12 @@ class _ProgressScreenState extends State<ProgressScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           FadeSlideIn(
+            child: _WorkoutProgressInsights(
+              sessions: sessions.map(WorkoutSessionSummary.fromMap).toList(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FadeSlideIn(
             child: ProgressActivity(
               sessions: sessions.map(WorkoutSessionSummary.fromMap).toList(),
             ),
@@ -945,6 +951,329 @@ class _ProgressScreenState extends State<ProgressScreen> {
     final local = date.toLocal();
     return '${local.day}/${local.month}/${local.year}';
   }
+}
+
+class _WorkoutProgressInsights extends StatefulWidget {
+  const _WorkoutProgressInsights({required this.sessions});
+
+  final List<WorkoutSessionSummary> sessions;
+
+  @override
+  State<_WorkoutProgressInsights> createState() =>
+      _WorkoutProgressInsightsState();
+}
+
+class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
+  String _exercise = 'all';
+  String _measure = 'reps';
+
+  DateTime _day(DateTime date) => DateTime(date.year, date.month, date.day);
+
+  @override
+  Widget build(BuildContext context) {
+    final now = _day(DateTime.now());
+    final datedSessions = widget.sessions
+        .where((session) => session.timestamp != null)
+        .toList();
+    final activeDays = datedSessions
+        .map((session) => _day(session.timestamp!))
+        .where((day) => !day.isAfter(now))
+        .toSet();
+    final currentStreak = _streak(activeDays, now);
+    final longestStreak = _longestStreak(activeDays);
+    final weekStart = now.subtract(Duration(days: now.weekday - 1));
+    final weekEnd = weekStart.add(const Duration(days: 7));
+    final weekSessions = datedSessions.where((session) {
+      final date = _day(session.timestamp!);
+      return !date.isBefore(weekStart) &&
+          !date.isAfter(now) &&
+          date.isBefore(weekEnd);
+    }).toList();
+    final thisWeekDays = weekSessions
+        .map((session) => _day(session.timestamp!))
+        .toSet()
+        .length;
+    final filtered = weekSessions.where((session) {
+      return _exercise == 'all' || session.kind.dbValue == _exercise;
+    }).toList();
+    final values = List<double>.filled(7, 0);
+    for (final session in filtered) {
+      final dayIndex = _day(session.timestamp!).difference(weekStart).inDays;
+      if (dayIndex < 0 || dayIndex >= 7) continue;
+      final value = _measure == 'reps'
+          ? session.reps.toDouble()
+          : session.durationSeconds.toDouble() / 60;
+      values[dayIndex] += value;
+    }
+    final weeklyTotal = values.fold<double>(0, (sum, value) => sum + value);
+    final maxY = values.fold<double>(
+      1,
+      (max, value) => value > max ? value : max,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground(context),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.cardBorder(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _badge(context, Icons.insights_rounded, AppColors.green),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'Konsistensi & volume',
+                  style: TextStyle(
+                    color: AppColors.primaryText(context),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: _streakMetric(
+                  context,
+                  'Streak saat ini',
+                  '$currentStreak hari',
+                ),
+              ),
+              Expanded(
+                child: _streakMetric(
+                  context,
+                  'Rekor streak',
+                  '$longestStreak hari',
+                ),
+              ),
+              Expanded(
+                child: _streakMetric(
+                  context,
+                  'Hari latihan',
+                  '$thisWeekDays minggu ini',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _exercise,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Latihan'),
+                  items: [
+                    const DropdownMenuItem(value: 'all', child: Text('Semua')),
+                    for (final kind in WorkoutKind.values)
+                      DropdownMenuItem(
+                        value: kind.dbValue,
+                        child: Text(kind.label),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _exercise = value);
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  initialValue: _measure,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Volume'),
+                  items: const [
+                    DropdownMenuItem(value: 'reps', child: Text('Repetisi')),
+                    DropdownMenuItem(
+                      value: 'duration',
+                      child: Text('Durasi (menit)'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _measure = value);
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _measure == 'reps'
+                ? '${weeklyTotal.round()} repetisi minggu ini'
+                : '${weeklyTotal.toStringAsFixed(1)} menit latihan minggu ini',
+            style: TextStyle(
+              color: AppColors.secondaryText(context),
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 170,
+            child: BarChart(
+              BarChartData(
+                maxY: maxY * 1.2,
+                minY: 0,
+                alignment: BarChartAlignment.spaceAround,
+                barTouchData: BarTouchData(enabled: true),
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  getDrawingHorizontalLine: (_) => FlLine(
+                    color: AppColors.cardBorder(context),
+                    strokeWidth: 1,
+                  ),
+                ),
+                borderData: FlBorderData(show: false),
+                titlesData: FlTitlesData(
+                  topTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  rightTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  leftTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 28,
+                      getTitlesWidget: (value, meta) {
+                        final index = value.toInt();
+                        if (index < 0 || index > 6)
+                          return const SizedBox.shrink();
+                        const days = [
+                          'Sen',
+                          'Sel',
+                          'Rab',
+                          'Kam',
+                          'Jum',
+                          'Sab',
+                          'Min',
+                        ];
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            days[index],
+                            style: TextStyle(
+                              color: AppColors.tertiaryText(context),
+                              fontSize: 10,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                barGroups: [
+                  for (var index = 0; index < values.length; index++)
+                    BarChartGroupData(
+                      x: index,
+                      barRods: [
+                        BarChartRodData(
+                          toY: values[index],
+                          width: 18,
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(6),
+                          ),
+                          color: index == now.weekday - 1
+                              ? AppColors.green
+                              : AppColors.blue.withValues(alpha: 0.78),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              swapAnimationDuration: AppMotion.reduced(context)
+                  ? Duration.zero
+                  : AppMotion.medium,
+            ),
+          ),
+          if (activeDays.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Selesaikan workout pertama untuk mulai membangun streak.',
+                style: TextStyle(
+                  color: AppColors.tertiaryText(context),
+                  fontSize: 12,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  int _streak(Set<DateTime> activeDays, DateTime today) {
+    var cursor = activeDays.contains(today)
+        ? today
+        : today.subtract(const Duration(days: 1));
+    if (!activeDays.contains(cursor)) return 0;
+    var count = 0;
+    while (activeDays.contains(cursor)) {
+      count++;
+      cursor = cursor.subtract(const Duration(days: 1));
+    }
+    return count;
+  }
+
+  int _longestStreak(Set<DateTime> activeDays) {
+    final days = activeDays.toList()..sort();
+    var best = 0;
+    var current = 0;
+    DateTime? previous;
+    for (final date in days) {
+      current = previous != null && date.difference(previous).inDays == 1
+          ? current + 1
+          : 1;
+      if (current > best) best = current;
+      previous = date;
+    }
+    return best;
+  }
+
+  Widget _streakMetric(BuildContext context, String title, String value) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              color: AppColors.primaryText(context),
+              fontSize: 16,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            title,
+            style: TextStyle(
+              color: AppColors.tertiaryText(context),
+              fontSize: 10,
+            ),
+          ),
+        ],
+      );
+
+  Widget _badge(BuildContext context, IconData icon, Color color) => Container(
+    width: 44,
+    height: 44,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Icon(icon, color: color, size: 23),
+  );
 }
 
 class _ProgressCard extends StatelessWidget {

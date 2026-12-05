@@ -8,11 +8,13 @@ import '../utils/app_colors.dart';
 import '../utils/motion.dart';
 import '../utils/skeleton.dart';
 import '../utils/workout_session_summary.dart';
+import '../utils/workout_plan.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.inbox});
+  const HomeScreen({super.key, this.inbox, this.onStartWorkout});
 
   final NotificationInbox? inbox;
+  final VoidCallback? onStartWorkout;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -132,6 +134,248 @@ class _HomeScreenState extends State<HomeScreen> {
     return avatarColors[index];
   }
 
+  Widget _buildDailyGoalProgress(
+    BuildContext context, {
+    required int completed,
+    required int goal,
+    required bool loading,
+  }) {
+    final safeGoal = goal > 0 ? goal : 1;
+    final progress = (completed / safeGoal).clamp(0.0, 1.0);
+    final remaining = (goal - completed).clamp(0, goal);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground(context),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.cardBorder(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Daily push-up goal',
+                  style: TextStyle(
+                    color: AppColors.primaryText(context),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              Text(
+                loading ? '…' : '$completed / $goal',
+                style: TextStyle(
+                  color: AppColors.primaryText(context),
+                  fontWeight: FontWeight.w900,
+                  fontSize: 16,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: LinearProgressIndicator(
+              value: loading ? null : progress,
+              minHeight: 10,
+              backgroundColor: AppColors.inputBackground(context),
+              valueColor: const AlwaysStoppedAnimation(AppColors.green),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            loading
+                ? 'Loading today’s progress…'
+                : remaining == 0
+                ? 'Daily goal completed. Great work!'
+                : '$remaining more push-ups to reach your goal',
+            style: TextStyle(
+              color: AppColors.secondaryText(context),
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConsistencySummary(
+    BuildContext context,
+    List<WorkoutSessionSummary> sessions,
+  ) {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final activeDays = sessions
+        .map((session) => session.timestamp)
+        .whereType<DateTime>()
+        .map(DateUtils.dateOnly)
+        .where((day) => !day.isAfter(today))
+        .toSet();
+    var cursor = activeDays.contains(today)
+        ? today
+        : today.subtract(const Duration(days: 1));
+    var streak = 0;
+    while (activeDays.contains(cursor)) {
+      streak++;
+      cursor = cursor.subtract(const Duration(days: 1));
+    }
+    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    final daysThisWeek = activeDays
+        .where((day) => !day.isBefore(weekStart))
+        .length;
+    final todaySessions = sessions.where((session) => session.isOnDay(today));
+    final todayTotals = WorkoutTotals.of(todaySessions);
+    final todaySessionsCount = todayTotals.sessionCount;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: AppColors.inputBackground(context),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _homeMetric(
+              context,
+              Icons.local_fire_department_rounded,
+              '$streak day${streak == 1 ? '' : 's'}',
+              'Current streak',
+              Colors.orange,
+            ),
+          ),
+          Container(width: 1, height: 36, color: AppColors.cardBorder(context)),
+          Expanded(
+            child: _homeMetric(
+              context,
+              Icons.calendar_month_rounded,
+              '$daysThisWeek day${daysThisWeek == 1 ? '' : 's'}',
+              'This week',
+              AppColors.blue,
+            ),
+          ),
+          Container(width: 1, height: 36, color: AppColors.cardBorder(context)),
+          Expanded(
+            child: _homeMetric(
+              context,
+              Icons.fitness_center_rounded,
+              '$todaySessionsCount',
+              'Sessions today',
+              AppColors.green,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _homeMetric(
+    BuildContext context,
+    IconData icon,
+    String value,
+    String label,
+    Color color,
+  ) => Column(
+    children: [
+      Icon(icon, color: color, size: 18),
+      const SizedBox(height: 4),
+      Text(
+        value,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: AppColors.primaryText(context),
+          fontWeight: FontWeight.w800,
+          fontSize: 13,
+        ),
+      ),
+      const SizedBox(height: 2),
+      Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        textAlign: TextAlign.center,
+        style: TextStyle(color: AppColors.tertiaryText(context), fontSize: 9),
+      ),
+    ],
+  );
+
+  Widget _buildStartWorkoutButton(BuildContext context) => SizedBox(
+    width: double.infinity,
+    child: FilledButton.icon(
+      onPressed: widget.onStartWorkout,
+      icon: const Icon(Icons.play_arrow_rounded),
+      label: const Text('Start Workout'),
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.green,
+        foregroundColor: Colors.black,
+        padding: const EdgeInsets.symmetric(vertical: 17),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+    ),
+  );
+
+  Widget _buildTodayPlan(
+    BuildContext context,
+    WorkoutPlan plan,
+    bool isTrainingDay,
+  ) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: AppColors.cardBackground(context),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: AppColors.cardBorder(context)),
+    ),
+    child: Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(
+            color: (isTrainingDay ? AppColors.green : AppColors.blue)
+                .withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Icon(
+            isTrainingDay
+                ? Icons.fitness_center_rounded
+                : Icons.self_improvement_rounded,
+            color: isTrainingDay ? AppColors.green : AppColors.blue,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isTrainingDay
+                    ? 'Today’s workout plan'
+                    : 'Today is a recovery day',
+                style: TextStyle(
+                  color: AppColors.primaryText(context),
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${plan.goal.label} · ${plan.level.label} · ${plan.time.clock}',
+                style: TextStyle(
+                  color: AppColors.secondaryText(context),
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final user = AppDatabase.currentUser;
@@ -141,6 +385,10 @@ class _HomeScreenState extends State<HomeScreen> {
             .trim();
     final userInitials = userName.isEmpty ? 'U' : _getInitials(userName);
     final avatarColor = _getAvatarColor(userName.isEmpty ? 'U' : userName);
+    final workoutPlan = user == null ? null : AppDatabase.workoutPlanFor(user);
+    final isTrainingDay = workoutPlan?.trainingDays.contains(
+      DateTime.now().weekday - 1,
+    );
 
     return Scaffold(
       backgroundColor: AppColors.background(context),
@@ -188,6 +436,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   style: TextStyle(
                                     fontSize: 28,
                                     fontWeight: FontWeight.w900,
+                                    fontFamily: 'PushXBricolage',
                                     color: AppColors.primaryText(context),
                                     letterSpacing: -0.5,
                                   ),
@@ -205,7 +454,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: LinearGradient(
-                          colors: [avatarColor.withOpacity(0.8), avatarColor],
+                          colors: [
+                            avatarColor.withValues(alpha: 0.8),
+                            avatarColor,
+                          ],
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         ),
@@ -314,6 +566,26 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 16),
+                      _buildDailyGoalProgress(
+                        context,
+                        completed: todayPushUps,
+                        goal: (_userData?['dailyGoal'] as num?)?.toInt() ?? 50,
+                        loading:
+                            _isLoading ||
+                            (snapshot.connectionState ==
+                                    ConnectionState.waiting &&
+                                !snapshot.hasData),
+                      ),
+                      if (snapshot.hasData) ...[
+                        const SizedBox(height: 12),
+                        _buildConsistencySummary(
+                          context,
+                          snapshot.data!
+                              .map(WorkoutSessionSummary.fromMap)
+                              .toList(),
+                        ),
+                      ],
                       AnimatedSize(
                         duration: AppMotion.medium,
                         curve: AppMotion.standard,
@@ -324,6 +596,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   );
                 },
               ),
+
+              const SizedBox(height: 24),
+
+              _buildStartWorkoutButton(context),
+
+              const SizedBox(height: 12),
+              if (workoutPlan != null)
+                _buildTodayPlan(context, workoutPlan, isTrainingDay ?? false),
 
               const SizedBox(height: 24),
 
@@ -342,14 +622,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
-                        colors: [Color(0xFFFFD700), Color(0xFFFFA000)],
+                        colors: [Color(0xFF29451B), Color(0xFF426D24)],
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                       ),
                       borderRadius: BorderRadius.circular(24),
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFFFD700).withOpacity(0.3),
+                          color: AppColors.green.withValues(alpha: 0.22),
                           blurRadius: 20,
                           offset: const Offset(0, 8),
                         ),
@@ -360,7 +640,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.2),
+                            color: Colors.white.withValues(alpha: 0.2),
                             borderRadius: BorderRadius.circular(16),
                           ),
                           child: const Icon(
@@ -386,7 +666,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               Text(
                                 'Compete & climb the leaderboard!',
                                 style: TextStyle(
-                                  color: Colors.white.withOpacity(0.9),
+                                  color: Colors.white.withValues(alpha: 0.9),
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -396,7 +676,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                         Icon(
                           Icons.arrow_forward_ios_rounded,
-                          color: Colors.white.withOpacity(0.8),
+                          color: Colors.white.withValues(alpha: 0.8),
                           size: 20,
                         ),
                       ],
@@ -694,6 +974,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       color: AppColors.primaryText(context),
                       fontSize: 24,
                       fontWeight: FontWeight.w900,
+                      fontFamily: 'PushXBricolage',
                       letterSpacing: -0.5,
                     ),
                   ),

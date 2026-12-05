@@ -15,23 +15,23 @@ class AppPalette extends ThemeExtension<AppPalette> {
   });
 
   static const dark = AppPalette(
-    background: Colors.black,
-    cardBackground: Color(0xFF1A1A1A),
-    cardBorder: Color(0xFF2A2A2A),
-    inputBackground: Color(0xFF262626),
-    primaryText: Colors.white,
-    secondaryText: Color(0xFF9E9E9E),
-    tertiaryText: Color(0xFF616161),
+    background: Color(0xFF0E1410),
+    cardBackground: Color(0xFF171F19),
+    cardBorder: Color(0xFF2B382D),
+    inputBackground: Color(0xFF202A22),
+    primaryText: Color(0xFFF4F8F0),
+    secondaryText: Color(0xFFA7B4A5),
+    tertiaryText: Color(0xFF7D8B7C),
   );
 
   static const light = AppPalette(
-    background: Color(0xFFF5F5F5),
+    background: Color(0xFFF3F6EF),
     cardBackground: Colors.white,
-    cardBorder: Color(0xFFE0E0E0),
-    inputBackground: Color(0xFFF0F0F0),
-    primaryText: Colors.black,
-    secondaryText: Color(0xFF616161),
-    tertiaryText: Color(0xFF9E9E9E),
+    cardBorder: Color(0xFFDCE5D5),
+    inputBackground: Color(0xFFEBF0E7),
+    primaryText: Color(0xFF172018),
+    secondaryText: Color(0xFF536252),
+    tertiaryText: Color(0xFF819080),
   );
 
   final Color background;
@@ -113,11 +113,11 @@ class AppColors {
       _palette(context).tertiaryText;
 
   // Accent Colors (tetap sama di dark/light)
-  static const Color green = Color(0xFF8BC34A);
-  static const Color lightGreen = Color(0xFFCDDC39);
-  static const Color blue = Color(0xFF03A9F4);
-  static const Color red = Color(0xFFFF6B6B);
-  static const Color orange = Color(0xFFFF9800);
+  static const Color green = Color(0xFF9DCD47);
+  static const Color lightGreen = Color(0xFFC5E96B);
+  static const Color blue = Color(0xFF53BCEB);
+  static const Color red = Color(0xFFFF7770);
+  static const Color orange = Color(0xFFF3A447);
   static const Color purple = Color(0xFFAA96DA);
 
   // Icon Colors

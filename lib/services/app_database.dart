@@ -105,6 +105,52 @@ class AppDatabase {
     return rows.map(_sessionFromRow).toList();
   }
 
+  static Future<List<Map<String, dynamic>>> loadJoinedChallenges(
+    String userId,
+  ) async {
+    final rows = await _client
+        .from('user_challenges')
+        .select('challenge_id, joined_at')
+        .eq('user_id', userId)
+        .order('joined_at', ascending: false);
+    return rows
+        .map(
+          (row) => {
+            'challengeId': row['challenge_id'],
+            'joinedAt': row['joined_at'],
+          },
+        )
+        .toList();
+  }
+
+  static Future<void> joinChallenge(String challengeId) async {
+    final user = currentUser;
+    if (user == null) throw StateError('Sign in to join a challenge.');
+    await _client.from('user_challenges').insert({
+      'user_id': user.id,
+      'challenge_id': challengeId,
+    });
+  }
+
+  static Future<List<Map<String, dynamic>>> getChallengeLeaderboard(
+    String challengeId,
+  ) async {
+    final rows = await _client.rpc(
+      'get_challenge_leaderboard',
+      params: {'p_challenge_id': challengeId},
+    );
+    return (rows as List)
+        .map(
+          (row) => {
+            'userId': row['user_id'] as String,
+            'name': '@${row['username'] as String? ?? 'unknown'}',
+            'value': (row['value'] as num?)?.toInt() ?? 0,
+            'joinedAt': row['joined_at'],
+          },
+        )
+        .toList();
+  }
+
   static Stream<Map<String, dynamic>?> watchBodyMetrics(String userId) {
     return _client
         .from('body_metrics')
