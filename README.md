@@ -112,10 +112,7 @@ supabase/
 
 ## Demo
 
-<video controls width="100%">
-  <source src="workout.mp4" type="video/mp4">
-  Browser Anda tidak mendukung pemutaran video. [Buka video Workout X](workout.mp4).
-</video>
+[▶️ Tonton demo Workout X](https://github.com/haafiidzzz/Workout-APP-Mopbprog/blob/main/workout.mp4)
 
 ## Lisensi
 
