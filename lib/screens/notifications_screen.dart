@@ -333,7 +333,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     const SizedBox(height: 6),
                     Text(
                       notice.date == null
-                          ? 'Panduan PushX'
+                          ? 'Panduan WorkoutX'
                           : _dateLabel(notice.date!),
                       style: TextStyle(
                         color: secondary,

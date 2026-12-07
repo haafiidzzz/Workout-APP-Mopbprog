@@ -219,7 +219,7 @@ class PushupInstructionScreen extends StatelessWidget {
       WorkoutType.pullUp => const [
         (
           'Set up a pull-up bar',
-          'Use a secure bar. Place your phone upright with the bar and your upper body in view.',
+          'Use a secure bar. Place your phone upright in portrait mode with the bar and your upper body in view.',
         ),
         (
           'Keep your arms in view',

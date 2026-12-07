@@ -1027,7 +1027,7 @@ class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Konsistensi & volume',
+                  'Consistency & volume',
                   style: TextStyle(
                     color: AppColors.primaryText(context),
                     fontSize: 18,
@@ -1043,22 +1043,22 @@ class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
               Expanded(
                 child: _streakMetric(
                   context,
-                  'Streak saat ini',
-                  '$currentStreak hari',
+                  'Current streak',
+                  '$currentStreak days',
                 ),
               ),
               Expanded(
                 child: _streakMetric(
                   context,
-                  'Rekor streak',
-                  '$longestStreak hari',
+                  'Longest streak',
+                  '$longestStreak days',
                 ),
               ),
               Expanded(
                 child: _streakMetric(
                   context,
-                  'Hari latihan',
-                  '$thisWeekDays minggu ini',
+                  'Active days',
+                  '$thisWeekDays this week',
                 ),
               ),
             ],
@@ -1070,9 +1070,9 @@ class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
                 child: DropdownButtonFormField<String>(
                   initialValue: _exercise,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Latihan'),
+                  decoration: const InputDecoration(labelText: 'Exercise'),
                   items: [
-                    const DropdownMenuItem(value: 'all', child: Text('Semua')),
+                    const DropdownMenuItem(value: 'all', child: Text('All')),
                     for (final kind in WorkoutKind.values)
                       DropdownMenuItem(
                         value: kind.dbValue,
@@ -1089,12 +1089,12 @@ class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
                 child: DropdownButtonFormField<String>(
                   initialValue: _measure,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Volume'),
+                  decoration: const InputDecoration(labelText: 'Metric'),
                   items: const [
-                    DropdownMenuItem(value: 'reps', child: Text('Repetisi')),
+                    DropdownMenuItem(value: 'reps', child: Text('Reps')),
                     DropdownMenuItem(
                       value: 'duration',
-                      child: Text('Durasi (menit)'),
+                      child: Text('Duration (min)'),
                     ),
                   ],
                   onChanged: (value) {
@@ -1107,8 +1107,8 @@ class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
           const SizedBox(height: 8),
           Text(
             _measure == 'reps'
-                ? '${weeklyTotal.round()} repetisi minggu ini'
-                : '${weeklyTotal.toStringAsFixed(1)} menit latihan minggu ini',
+                ? '${weeklyTotal.round()} reps this week'
+                : '${weeklyTotal.toStringAsFixed(1)} minutes of workout this week',
             style: TextStyle(
               color: AppColors.secondaryText(context),
               fontSize: 13,
@@ -1152,13 +1152,13 @@ class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
                         if (index < 0 || index > 6)
                           return const SizedBox.shrink();
                         const days = [
-                          'Sen',
-                          'Sel',
-                          'Rab',
-                          'Kam',
-                          'Jum',
-                          'Sab',
-                          'Min',
+                          'Mon',
+                          'Tue',
+                          'Wed',
+                          'Thu',
+                          'Fri',
+                          'Sat',
+                          'Sun',
                         ];
                         return Padding(
                           padding: const EdgeInsets.only(top: 8),
@@ -1202,7 +1202,7 @@ class _WorkoutProgressInsightsState extends State<_WorkoutProgressInsights> {
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                'Selesaikan workout pertama untuk mulai membangun streak.',
+                'Complete your first workout to start building a streak.',
                 style: TextStyle(
                   color: AppColors.tertiaryText(context),
                   fontSize: 12,

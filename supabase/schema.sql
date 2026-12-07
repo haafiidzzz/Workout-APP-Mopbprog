@@ -251,16 +251,16 @@ security definer
 set search_path = ''
 as $$
 declare
-  user_id uuid := auth.uid();
+  v_user_id uuid := auth.uid();
 begin
-  if user_id is null then
+  if v_user_id is null then
     raise exception 'Authentication required';
   end if;
 
   insert into public.body_metrics (
     user_id, current_weight_kg, height_cm, target_weight_kg, goal_start_kg
   )
-  values (user_id, current_weight, height, target_weight, goal_start)
+  values (v_user_id, current_weight, height, target_weight, goal_start)
   on conflict (user_id) do update set
     current_weight_kg = excluded.current_weight_kg,
     height_cm = excluded.height_cm,
@@ -269,7 +269,7 @@ begin
     updated_at = now();
 
   insert into public.weight_logs (user_id, weight_kg)
-  values (user_id, current_weight);
+  values (v_user_id, current_weight);
 end;
 $$;
 

@@ -3,20 +3,20 @@ import 'package:flutter/material.dart';
 import '../utils/app_colors.dart';
 import '../utils/workout_session_summary.dart';
 
-const _weekdays = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _months = [
-  'Januari',
-  'Februari',
-  'Maret',
+  'January',
+  'February',
+  'March',
   'April',
-  'Mei',
-  'Juni',
-  'Juli',
-  'Agustus',
+  'May',
+  'June',
+  'July',
+  'August',
   'September',
-  'Oktober',
+  'October',
   'November',
-  'Desember',
+  'December',
 ];
 
 class ProgressActivity extends StatefulWidget {
@@ -70,7 +70,7 @@ class _ProgressActivityState extends State<ProgressActivity> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Kalender aktivitas workout',
+          'Workout activity calendar',
           style: TextStyle(color: AppColors.secondaryText(context)),
         ),
         const SizedBox(height: 18),
@@ -82,7 +82,7 @@ class _ProgressActivityState extends State<ProgressActivity> {
               Row(
                 children: [
                   IconButton(
-                    tooltip: 'Bulan sebelumnya',
+                    tooltip: 'Previous month',
                     onPressed: () => setState(() {
                       _month = DateTime(_month.year, _month.month - 1);
                       _selectedDay = DateTime(_month.year, _month.month, 1);
@@ -101,7 +101,7 @@ class _ProgressActivityState extends State<ProgressActivity> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Bulan berikutnya',
+                    tooltip: 'Next month',
                     onPressed:
                         _month.year == today.year && _month.month == today.month
                         ? null
@@ -164,7 +164,7 @@ class _ProgressActivityState extends State<ProgressActivity> {
                   ),
                   const SizedBox(width: 7),
                   Text(
-                    'Ada workout',
+                    'Workout completed',
                     style: TextStyle(
                       color: AppColors.secondaryText(context),
                       fontSize: 12,
@@ -172,7 +172,7 @@ class _ProgressActivityState extends State<ProgressActivity> {
                   ),
                   const Spacer(),
                   Text(
-                    '${sessionsByDay.entries.where((e) => e.key.year == _month.year && e.key.month == _month.month).length} hari latihan',
+                    '${sessionsByDay.entries.where((e) => e.key.year == _month.year && e.key.month == _month.month).length} active days',
                     style: TextStyle(
                       color: AppColors.secondaryText(context),
                       fontSize: 12,
@@ -201,12 +201,12 @@ class _ProgressActivityState extends State<ProgressActivity> {
               const SizedBox(height: 10),
               if (selectedSessions.isEmpty)
                 Text(
-                  'Belum ada workout pada tanggal ini.',
+                  'No workouts on this date.',
                   style: TextStyle(color: AppColors.secondaryText(context)),
                 )
               else ...[
                 Text(
-                  '${selectedSessions.length} sesi workout',
+                  '${selectedSessions.length} workout sessions',
                   style: TextStyle(color: AppColors.secondaryText(context)),
                 ),
                 const SizedBox(height: 8),
@@ -260,7 +260,7 @@ class _ProgressActivityState extends State<ProgressActivity> {
       button: true,
       selected: selected,
       label:
-          '$day ${_months[_month.month - 1]}${active ? ', ada workout' : ''}',
+          '$day ${_months[_month.month - 1]}${active ? ', workout completed' : ''}',
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () => setState(() => _selectedDay = date),

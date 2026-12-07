@@ -627,18 +627,18 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       _CameraIssue.permissionDenied => (
         Icons.no_photography_rounded,
         'Camera permission needed',
-        'Allow camera access so PushX can count your workout. Video never '
+        'Allow camera access so WorkoutX can count your workout. Video never '
             'leaves your phone.',
       ),
       _CameraIssue.permissionBlocked => (
         Icons.no_photography_rounded,
         'Camera access is turned off',
-        'Enable the camera for PushX in system settings, then try again.',
+        'Enable the camera for WorkoutX in system settings, then try again.',
       ),
       _CameraIssue.noCamera => (
         Icons.videocam_off_rounded,
         'No camera available',
-        'This device has no camera PushX can use.',
+        'This device has no camera WorkoutX can use.',
       ),
       _CameraIssue.failed => (
         Icons.error_outline_rounded,
