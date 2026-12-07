@@ -22,6 +22,7 @@ enum Exercise {
 
   bool get isHold => this == Exercise.plank;
   bool get usesPortrait =>
+      this == Exercise.pullUp ||
       this == Exercise.squat ||
       this == Exercise.jumpingJack ||
       this == Exercise.bicepsCurl ||
@@ -106,6 +107,7 @@ enum CoachCue {
   goLower(CueKind.range, 'Go lower'),
   pushAllTheWayUp(CueKind.range, 'Push all the way up'),
   pullHigher(CueKind.range, 'Pull higher'),
+  returnToHang(CueKind.range, 'Lower back to your hanging position'),
   straightenArms(CueKind.range, 'Straighten your arms at the bottom'),
   comeAllTheWayUp(CueKind.range, 'Come all the way up'),
   returnToStart(CueKind.range, 'Return to the start position before repeating'),
@@ -227,10 +229,10 @@ final Map<Exercise, _Rules> _rules = {
     required: (s) => [_shoulder(s), _elbow(s), _wrist(s)],
     notVisibleCue: CoachCue.showUpperBody,
     primary: (s) => (_shoulder(s), _elbow(s), _wrist(s)),
-    extended: 150,
-    flexed: 90,
+    extended: 125,
+    flexed: 100,
     shallowCue: CoachCue.pullHigher,
-    incompleteReturnCue: CoachCue.straightenArms,
+    incompleteReturnCue: CoachCue.returnToHang,
   ),
   Exercise.sitUp: _Rules(
     required: (s) => [_shoulder(s), _hip(s), _knee(s)],
@@ -408,8 +410,20 @@ class ExerciseTracker {
   double? _capturedExtended;
   double? _capturedBent;
 
-  double get extendedThreshold => _calExtended ?? _r.extended;
-  double get flexedThreshold => _calFlexed ?? _r.flexed;
+  // Pull-up starts from the user's own hanging position. Leave room for
+  // bent elbows on the return and require at least 25° of bend on the way up.
+  double get extendedThreshold {
+    final hangAngle = _pullUpHangAngle;
+    return _calExtended ??
+        (hangAngle == null ? _r.extended : (hangAngle - 15).clamp(120, 145));
+  }
+
+  double get flexedThreshold {
+    final hangAngle = _pullUpHangAngle;
+    return _calFlexed ??
+        (hangAngle == null ? _r.flexed : math.min(hangAngle - 25, 130));
+  }
+
   bool get hasCalibration => _calExtended != null && _calFlexed != null;
   bool get supportsCalibration => _r.primary != null;
 
@@ -424,6 +438,7 @@ class ExerciseTracker {
   bool _reboundFromBottom = false;
   int _cycleStartMs = 0;
   bool _cycleValid = true;
+  double? _pullUpHangAngle;
 
   // Posture confirmation.
   CoachCue? _rawFault;
@@ -475,6 +490,7 @@ class ExerciseTracker {
     _pending = null;
     _cycleValid = true;
     _reboundFromBottom = false;
+    _pullUpHangAngle = null;
   }
 
   void _clearFault() {
@@ -529,6 +545,7 @@ class ExerciseTracker {
       );
       if (_capturing != null) _samples.add(angle);
       final lift = exercise == Exercise.standingKneeRaise ? _footLift(p) : null;
+      final previousPhase = _phase;
       repCounted = _advanceCycle(
         angle,
         t,
@@ -536,6 +553,13 @@ class ExerciseTracker {
         canStart: jack?.closed ?? (lift == null || lift < .15),
         canReachBottom: jack?.open ?? (lift == null || lift > .25),
       );
+      if (exercise == Exercise.pullUp &&
+          !hasCalibration &&
+          _phase == RepPhase.start) {
+        _pullUpHangAngle = previousPhase == RepPhase.start
+            ? math.max(_pullUpHangAngle ?? angle, angle)
+            : math.max(_r.extended, angle);
+      }
     }
 
     var holdValid = false;
@@ -689,17 +713,29 @@ class ExerciseTracker {
   /// Picks the body side facing the camera, sticking with it unless the
   /// other side is clearly better, so angles do not jump between sides.
   void _chooseSide(BodyPose p) {
-    final left = p.meanVisibility(_r.required(BodySide.left));
-    final right = p.meanVisibility(_r.required(BodySide.right));
-    final current = _side == BodySide.left ? left : right;
-    final other = _side == BodySide.left ? right : left;
-    if (other > current + 0.12) {
-      _side = _otherSide(_side);
-      _angleFilter.reset();
-      if (exercise == Exercise.splitSquat ||
-          exercise == Exercise.standingKneeRaise) {
-        _resetCycle();
+    final other = _otherSide(_side);
+    final currentLandmarks = _r.required(_side);
+    final otherLandmarks = _r.required(other);
+    final otherIsClearer =
+        p.meanVisibility(otherLandmarks) >
+        p.meanVisibility(currentLandmarks) + 0.12;
+    if (exercise == Exercise.pullUp) {
+      // Use the same elbow throughout a cycle, including brief occlusions.
+      if (_phase != RepPhase.waitingForStart ||
+          !p.allVisible(otherLandmarks) ||
+          (p.allVisible(currentLandmarks) && !otherIsClearer)) {
+        return;
       }
+      _swing.clear();
+    } else if (!otherIsClearer) {
+      return;
+    }
+    _side = other;
+    _angleFilter.reset();
+    if (exercise == Exercise.pullUp ||
+        exercise == Exercise.splitSquat ||
+        exercise == Exercise.standingKneeRaise) {
+      _resetCycle();
     }
   }
 
@@ -806,12 +842,15 @@ class ExerciseTracker {
         }
       }
     }
-    // A confirmed fault during a repetition invalidates that repetition.
-    if (_confirmedFault != null &&
+    // Keep swing feedback for pull-ups while counting completed cycles.
+    if (_repHasBlockingFault &&
         (_phase == RepPhase.moving || _phase == RepPhase.bottom)) {
       _cycleValid = false;
     }
   }
+
+  bool get _repHasBlockingFault =>
+      _confirmedFault != null && _confirmedFault != CoachCue.reduceSwing;
 
   bool _stable(RepPhase target, bool condition) {
     if (!condition) {
@@ -827,7 +866,11 @@ class ExerciseTracker {
     } else {
       _stableCount++;
     }
-    if (_stableCount >= stableFrames) {
+    final requiredFrames =
+        exercise == Exercise.pullUp && target == RepPhase.bottom
+        ? 2
+        : stableFrames;
+    if (_stableCount >= requiredFrames) {
       _pending = null;
       _stableCount = 0;
       return true;
@@ -865,7 +908,7 @@ class ExerciseTracker {
           _phase = RepPhase.moving;
           _cycleMin = angle;
           _cycleStartMs = t;
-          _cycleValid = _confirmedFault == null;
+          _cycleValid = !_repHasBlockingFault;
           _reboundFromBottom = false;
         }
       case RepPhase.moving:

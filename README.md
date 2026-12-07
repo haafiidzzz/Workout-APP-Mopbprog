@@ -36,7 +36,7 @@
 - **Smart Counting Algorithm**: Push-up, pull-up, sit-up, dan squat memakai pelacakan fase pose yang distabilkan; plank menghitung durasi hanya saat postur terdeteksi
 - **Pose Calibration**: Mengukur posisi lengan lurus dan tekuk untuk menyesuaikan ambang deteksi dengan gerakan pengguna
 - **Workout Preparation**: Setiap gerakan menampilkan instruksi sebelum kamera dibuka dan hitung mundur 10 detik sebelum tracking dimulai
-- **Squat Camera Framing**: Squat menggunakan orientasi portrait dengan rasio preview dan overlay pose yang disesuaikan
+- **Portrait Camera Framing**: Squat dan pull-up menggunakan orientasi portrait dengan rasio preview dan overlay pose yang disesuaikan
 - **Voice Feedback**: Text-to-Speech untuk feedback counting secara audio
 - **Session Tracking**: Mencatat durasi dan jumlah push-up atau pull-up secara terpisah
 - **Additional Workout Tracking**: Deteksi repetisi sit-up dan squat dari kamera (dengan kalibrasi posisi) serta tracking durasi plank berdasarkan pose
@@ -135,8 +135,9 @@ lib/
 // knee (squat). Angles come from MediaPipe's 3D world landmarks, so they do
 // not depend on camera angle, and are smoothed with a One Euro filter.
 // A rep = stable start position -> past the bottom threshold -> back to start.
-// Each transition must hold for 3 frames. Partial reps, reps with a confirmed
-// posture fault, and reps interrupted by >0.6 s of lost tracking are dropped.
+// Transitions are confirmed across multiple frames. Gaps of more than
+// 600 ms in tracking reset the cycle.
+// Pull-up adapts to the hanging angle by default and gives swing feedback.
 // Optional calibration derives both thresholds from the user's captured range.
 ```
 

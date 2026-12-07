@@ -608,9 +608,9 @@ class _MovementDetailSheet extends StatelessWidget {
       'Push back up with control until your arms are straight.',
     ],
     WorkoutType.pullUp => const [
-      'Use a secure pull-up bar and start with your arms extended.',
-      'Pull upward with control and keep your body from swinging.',
-      'Lower yourself back to the hanging position.',
+      'Use a secure pull-up bar and start from a comfortable hang.',
+      'Pull as high as you can comfortably and keep the movement controlled.',
+      'Lower back to your hanging position to count one rep.',
     ],
     WorkoutType.sitUp => const [
       'Lie on your back with your knees bent and feet planted.',

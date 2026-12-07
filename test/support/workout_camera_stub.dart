@@ -13,6 +13,7 @@ class WorkoutCameraStub extends CameraPlatform {
 
   final DeviceOrientation orientation;
   final Widget preview;
+  DeviceOrientation? lockedOrientation;
 
   @override
   Future<List<CameraDescription>> availableCameras() async => const [
@@ -55,6 +56,14 @@ class WorkoutCameraStub extends CameraPlatform {
     int cameraId, {
     ImageFormatGroup imageFormatGroup = ImageFormatGroup.unknown,
   }) async {}
+
+  @override
+  Future<void> lockCaptureOrientation(
+    int cameraId,
+    DeviceOrientation orientation,
+  ) async {
+    lockedOrientation = orientation;
+  }
 
   @override
   Stream<CameraImageData> onStreamedFrameAvailable(

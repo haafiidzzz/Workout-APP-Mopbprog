@@ -166,6 +166,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
             : ImageFormatGroup.yuv420,
       );
       await controller.initialize();
+      if (!kIsWeb &&
+          _exercise == Exercise.pullUp &&
+          !_disposed &&
+          _foreground &&
+          !_finishing) {
+        await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
+      }
       if (_disposed || !_foreground || _finishing) {
         await controller.dispose();
         return;
@@ -177,7 +184,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       );
       final activeCamera = _camera = controller;
       published = true;
-      _cameraOrientation = controller.value.deviceOrientation;
+      _cameraOrientation =
+          controller.value.lockedCaptureOrientation ??
+          controller.value.deviceOrientation;
       controller.addListener(_onCameraChanged);
       await controller.startImageStream((image) {
         if (identical(_camera, activeCamera)) {
@@ -216,7 +225,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   }
 
   void _onCameraChanged() {
-    final orientation = _camera?.value.deviceOrientation;
+    final camera = _camera?.value;
+    final orientation =
+        camera?.lockedCaptureOrientation ?? camera?.deviceOrientation;
     if (_disposed || orientation == null || orientation == _cameraOrientation) {
       return;
     }
@@ -1031,21 +1042,29 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     final cue = frame?.cue;
     if (cue != null) return cue.message;
     if (frame == null || frame.assessment == PoseAssessment.notReadable) {
-      return _exercise == Exercise.jumpingJack
-          ? CoachCue.faceCamera.message
-          : 'Place the phone so your whole body is visible from the side.';
+      return switch (_exercise) {
+        Exercise.pullUp => CoachCue.showUpperBody.message,
+        Exercise.jumpingJack => CoachCue.faceCamera.message,
+        _ => 'Place the phone so your whole body is visible from the side.',
+      };
     }
     if (_exercise.isHold) {
       return frame.holdValid ? 'Great plank. Keep holding!' : 'Hold steady...';
     }
     return switch (frame.phase) {
-      RepPhase.waitingForStart => 'Get into the start position',
+      RepPhase.waitingForStart =>
+        _exercise == Exercise.pullUp
+            ? CoachCue.hangFromBar.message
+            : 'Get into the start position',
       RepPhase.start =>
         _stage == _Stage.running
             ? 'Ready. Start your rep'
             : 'Start position detected',
       RepPhase.moving => 'Keep going',
-      RepPhase.bottom => 'Good. Now return to the start',
+      RepPhase.bottom =>
+        _exercise == Exercise.pullUp
+            ? CoachCue.returnToHang.message
+            : 'Good. Now return to the start',
     };
   }
 

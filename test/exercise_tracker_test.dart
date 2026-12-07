@@ -555,6 +555,88 @@ void main() {
       );
       expect(frame.cue, CoachCue.reduceSwing);
     });
+
+    test('counts a shorter pull and a return to bent arms', () {
+      final f = _Feeder(ExerciseTracker(Exercise.pullUp));
+      BodyPose upperBody(double elbow, int t, {bool hideWrist = false}) =>
+          _replaceJoints(_pullUp(elbow, t), {
+            BodyLandmark.leftHip: const PosePoint(x: .5, y: .7, visibility: 0),
+            BodyLandmark.rightHip: const PosePoint(x: .5, y: .7, visibility: 0),
+            if (hideWrist)
+              BodyLandmark.leftWrist: const PosePoint(
+                x: .5,
+                y: .2,
+                presence: 0,
+              ),
+          });
+
+      f.feed((t) => upperBody(145, t), 6);
+      f.feed((t) => upperBody(111, t), 6);
+      expect(f.tracker.phase, RepPhase.bottom);
+      expect(f.tracker.reps, 0);
+
+      f.feed((t) => upperBody(123, t, hideWrist: true), 1);
+      f.feed((t) => upperBody(136, t), 12);
+      expect(f.tracker.reps, 1);
+      expect(f.counted, 1);
+    });
+
+    test('gives swing feedback during a counted rep', () {
+      final f = _Feeder(ExerciseTracker(Exercise.pullUp));
+      f.rep(
+        (angle, t) => _pullUp(angle, t, hipX: t % 200 == 0 ? .4 : .6),
+        top: 148,
+        bottom: 112,
+      );
+
+      expect(f.cues, contains(CoachCue.reduceSwing));
+      expect(f.tracker.reps, 1);
+    });
+
+    test('ignores small elbow movements and cycles broken by pose loss', () {
+      final f = _Feeder(ExerciseTracker(Exercise.pullUp));
+      f.rep(_pullUp, top: 147, bottom: 134);
+      expect(f.tracker.reps, 0);
+
+      f.feed((t) => _pullUp(112, t), 6);
+      expect(f.tracker.phase, RepPhase.bottom);
+      f.lose(7);
+      f.feed((t) => _pullUp(147, t), 8);
+      expect(f.tracker.reps, 0);
+
+      f.rep(_pullUp, top: 147, bottom: 112);
+      expect(f.tracker.reps, 1);
+    });
+
+    test('uses the visible arm when the other wrist is hidden', () {
+      final f = _Feeder(ExerciseTracker(Exercise.pullUp));
+      f.rep(
+        (angle, t) {
+          final pose = _pullUp(angle, t);
+          return _replaceJoints(pose, {
+            BodyLandmark.leftWrist: const PosePoint(
+              x: .5,
+              y: .2,
+              presence: .45,
+            ),
+            for (final landmark in [
+              BodyLandmark.rightShoulder,
+              BodyLandmark.rightElbow,
+              BodyLandmark.rightWrist,
+            ])
+              landmark: PosePoint(
+                x: pose[landmark].x,
+                y: pose[landmark].y,
+                visibility: .7,
+              ),
+          });
+        },
+        top: 145,
+        bottom: 111,
+      );
+
+      expect(f.tracker.reps, 1);
+    });
   });
 
   group('plank', () {
