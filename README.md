@@ -115,6 +115,10 @@ supabase/
 
 [▶️ Tonton demo Workout X](https://github.com/haafiidzzz/Workout-APP-Mopbprog/blob/main/workout.mp4)
 
+## Laporan Akhir
+
+[📄 Lihat Laporan Akhir Workout X (PDF)](https://github.com/haafiidzzz/Workout-APP-Mopbprog/blob/main/WorkoutX_Laporan%2520Akhir_MobProg.pdf)
+
 ## Lisensi
 
 Proyek ini menggunakan lisensi MIT. Lihat [`LICENSE`](LICENSE).
