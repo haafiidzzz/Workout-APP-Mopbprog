@@ -47,6 +47,7 @@ void main() {
 
   Future<void> open(
     WidgetTester tester, {
+    Exercise exercise = Exercise.pushUp,
     Future<PoseEstimator> Function()? estimator,
   }) async {
     await tester.pumpWidget(
@@ -58,7 +59,7 @@ void main() {
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => WorkoutSessionScreen(
-                      exercise: Exercise.pushUp,
+                      exercise: exercise,
                       estimatorFactory:
                           estimator ??
                           () async => throw StateError('not used in this test'),
@@ -115,6 +116,59 @@ void main() {
     expect(find.text('Camera access is turned off'), findsOneWidget);
     expect(find.text('Open settings'), findsOneWidget);
   });
+
+  testWidgets('pull-up locks the screen and camera preview to portrait', (
+    tester,
+  ) async {
+    final oldCamera = CameraPlatform.instance;
+    final camera = WorkoutCameraStub(
+      orientation: DeviceOrientation.landscapeLeft,
+    );
+    CameraPlatform.instance = camera;
+    addTearDown(() => CameraPlatform.instance = oldCamera);
+    tester.view.physicalSize = const Size(390, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final orientations = <List<Object?>>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setPreferredOrientations') {
+        orientations.add(call.arguments as List<Object?>);
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    _mockCameraPermission(1);
+
+    await open(
+      tester,
+      exercise: Exercise.pullUp,
+      estimator: () async => WorkoutPoseStub(),
+    );
+
+    expect(orientations.last, ['DeviceOrientation.portraitUp']);
+    expect(camera.lockedOrientation, DeviceOrientation.portraitUp);
+    expect(
+      tester.widget<AspectRatio>(find.byType(AspectRatio)).aspectRatio,
+      .75,
+    );
+    expect(
+      find.text('Show your arms and shoulders to the camera'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(orientations.last, [
+      'DeviceOrientation.portraitUp',
+      'DeviceOrientation.portraitDown',
+    ]);
+  });
+
   testWidgets(
     'camera setup starts or cancels the countdown with calibration optional',
     (tester) async {

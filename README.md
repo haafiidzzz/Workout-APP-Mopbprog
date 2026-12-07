@@ -16,6 +16,7 @@
 
 - **Workout dengan kamera:** pelacakan pose di perangkat untuk Push-Up, Knee Push-Up, Pull-Up, Sit Up, Squat, Plank, Jumping Jack, Glute Bridge, Split Squat, dan Standing Knee Raise.
 - **Hitung repetisi dan durasi:** gerakan repetisi dihitung berdasarkan fase gerakan; Plank mencatat waktu tahan. Sesi memiliki instruksi, kalibrasi gerakan bila tersedia, hitung mundur, ringkasan, dan penyimpanan ke riwayat.
+- **Pull-Up untuk pemula:** kamera portrait dan ambang gerakan yang menyesuaikan posisi gantung membantu menghitung tarikan yang lebih pendek. Ayunan tubuh tetap ditampilkan sebagai masukan postur.
 - **Umpan balik latihan:** overlay pose, panduan postur, dan voice coach yang dapat dibisukan.
 - **Program dan katalog latihan:** pilih program Full Body Burn, Core Strength, atau Upper Body Power; cari dan saring gerakan berdasarkan fokus.
 - **Beranda dan target:** pantau target push-up harian dan ringkasan workout.

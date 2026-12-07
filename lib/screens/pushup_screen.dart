@@ -219,15 +219,15 @@ class PushupInstructionScreen extends StatelessWidget {
       WorkoutType.pullUp => const [
         (
           'Set up a pull-up bar',
-          'Use a secure bar. Place the phone in landscape mode with your upper body visible.',
+          'Use a secure bar. Place your phone upright with the bar and your upper body in view.',
         ),
         (
-          'Show your arms and hips',
-          'Keep shoulders, elbows, wrists, and hips visible so swing can be checked.',
+          'Keep your arms in view',
+          'Frame your shoulders, elbows, and hands from the hang to the top of the pull.',
         ),
         (
-          'Start from a full hang',
-          'Move with control. The camera measures arm motion and body swing.',
+          'Pull as high as you can comfortably',
+          'Start hanging, pull up with control, then lower back to your starting position to count a rep.',
         ),
       ],
       WorkoutType.sitUp => const [
